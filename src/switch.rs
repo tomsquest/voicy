@@ -50,14 +50,15 @@ impl Switcher {
         })
     }
 
-    /// Raises the app's window, or cycles its windows, or launches it.
-    pub fn switch(&self, desktop_id: &str) -> Result<(), String> {
+    /// Raises the app's window, or cycles its windows, or launches it. Its
+    /// windows are those of the desktop id, or of `class`, by default the
+    /// desktop file's `StartupWMClass`.
+    pub fn switch(&self, desktop_id: &str, class: Option<&str>) -> Result<(), String> {
         let name = script_name(desktop_id);
         let me = self.connection.unique_name().ok_or("no D-Bus name")?;
         let entry = DesktopEntry::find(desktop_id);
-        let class = entry
-            .as_ref()
-            .and_then(|e| e.wm_class.as_deref())
+        let class = class
+            .or_else(|| entry.as_ref().and_then(|e| e.wm_class.as_deref()))
             .unwrap_or(desktop_id);
         let path = self.scripts.join(format!("{name}.js"));
         let temp = path.with_extension("js.tmp");

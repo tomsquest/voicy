@@ -1,0 +1,36 @@
+# voicy: say the prefix, then a name, e.g. "go firefox".
+# Changes apply the next time voicy starts listening (Stop, then Listen).
+
+# Said before every name: names alone fire on everyday speech.
+prefix = "go"
+
+# Word confidence (0 to 1) below which a command is ignored.
+min_confidence = 0.6
+
+# Each command: the names it answers to, and the app it switches to.
+# - say: words of the French model's vocabulary; voicy warns about the others.
+# - switch: the app's desktop file id (its .desktop file name, without
+#   ".desktop"). With no window, voicy launches it.
+# - class: optional, the window class, when it is neither the desktop id
+#   nor the desktop file's StartupWMClass.
+
+[[command]]
+say = ["claude"]
+switch = "com.anthropic.Claude"
+
+[[command]]
+say = ["copilote"]
+switch = "GitHub Copilot"
+
+[[command]]
+say = ["firefox"]
+switch = "firefox"
+
+[[command]]
+say = ["terminal"]
+switch = "com.mitchellh.ghostty"
+
+[[command]]
+# "intellij" isn't in the model's vocabulary: spelled with words that are.
+say = ["code", "intel li j", "intel i j"]
+switch = "jetbrains-idea"

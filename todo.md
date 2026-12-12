@@ -9,16 +9,25 @@ Working list; delete this file once done.
 - [x] No window: launch the app from its desktop file
 - [x] `--no-switch` to only print, as before; files mode never switches
 - [x] `--switch NAME`: switch once from the command line (also any desktop id)
-- [ ] Test live with the 5 apps (yours to do), launching included
+- [x] Test live with the 5 apps (yours to do), launching included
 
 ## Next
 
-- [ ] Config file (`~/.config/voicy/config.toml`): prefix, then each command: what is said, and the action (`switch = "firefox"`)
-- [ ] Tray icon (KDE StatusNotifierItem, `ksni` crate): listening / paused, quit
-- [ ] Start with the session (systemd user service or autostart)
+- [x] Config file (`~/.config/voicy/config.toml`): prefix, then each command: what is said, and the action (`switch = "firefox"`)
+- [x] Several names a command ("code", IntelliJ spelled "intel li j"); warn about words outside the model's vocabulary
+- [x] End-to-end tests on a few recordings (tests/recordings)
+- [ ] Sync the config: ~/.config/voicy linked from ~/Sync/dotenv (link-dotenv)
+- [ ] Try saying "go intel li j" / "go intel i j" for IntelliJ
+- [ ] Tray icon (`ksni`, on zbus 5 until ksni moves to zbus 6): mic / muted mic; left click starts or stops; menu: Listen/Stop, Open config, Quit. Stop frees the mic and the model
+- [ ] `voicy setup`: install a systemd user service, from the downloaded binary
+- [ ] CI: fmt, clippy, tests on every push
+- [ ] Release workflow: push a tag, get the Linux binary on GitHub releases
+- [ ] Profile CPU and memory over a long run (leaks?)
 
 ## Later
 
+- [ ] Several prefixes? One confidence for all, or per prefix?
+- [ ] Homebrew (Linuxbrew) formula
 - [ ] More actions: `layout <name>` arranges windows, run a command...
 - [ ] Relax "go" for names that never fire by mistake
 - [ ] Tune the 0.6 confidence threshold on more recordings

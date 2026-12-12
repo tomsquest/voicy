@@ -1,34 +1,43 @@
-//! voicy: listens all the time, switches to the app each "go <app>" command asks for.
+//! voicy: listens all the time, and switches to the app each command asks for.
 
-mod apps;
 mod audio;
+mod config;
 mod segmenter;
 mod switch;
 mod vosk;
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use config::Config;
 use segmenter::{Frame, Segment, Segmenter};
 
 const USAGE: &str = "\
-usage: voicy --switch NAME
-       voicy [--no-switch] [--save DIR] [--min-speech S] [--max-speech S] [--min-gap S]
-             [--min-confidence C] [--no-filter] [FILE.wav ...]
+usage: voicy [--config FILE] [--no-switch] [--save DIR] [--min-speech S] [--max-speech S]
+             [--min-gap S] [--no-filter] [FILE.wav ...]
+       voicy [--config FILE] --switch NAME
 
-Listens to the microphone and switches to the app asked for (KDE Plasma 6), or
-only prints it with --no-switch. With files, runs 16 kHz mono WAVs through the
-same pipeline, and only prints. --switch NAME switches to the app once,
-as if \"go NAME\" had been said, and exits; NAME may also be a desktop file id.
-Say \"go claude\", \"go copilote\", \"go firefox\", \"go terminal\" or \"go code\".";
+Listens to the microphone, and switches to the app each command asks for, on
+KDE Plasma 6: say the prefix, then a name, e.g. \"go firefox\". The commands are
+in ~/.config/voicy/config.toml, written on first run.
+
+--no-switch      only print the command heard
+--save DIR       save each speech segment as a WAV in DIR
+--min-speech, --max-speech, --min-gap, --no-filter
+                 which segments are decoded: commands are short, after silence
+FILE.wav ...     run 16 kHz mono WAVs through the same pipeline; only prints
+--switch NAME    switch once, as if the prefix then NAME had been said, and
+                 exit; NAME may also be a desktop file id";
 
 struct Args {
+    config: PathBuf,
     files: Vec<String>,
     save: Option<String>,
     switch: bool,
+    switch_once: Option<String>,
     filter: Filter,
-    min_confidence: f64,
 }
 
 /// Keeps isolated, short utterances: commands, not conversation.
@@ -63,16 +72,17 @@ impl Filter {
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut parsed = Args {
+        config: Config::default_path(),
         files: vec![],
         save: None,
         switch: true,
+        switch_once: None,
         filter: Filter {
             enabled: true,
             min_speech: Duration::from_millis(200),
             max_speech: Duration::from_secs(2),
             min_gap: Duration::from_millis(500),
         },
-        min_confidence: 0.6,
     };
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().ok_or(format!("{name} needs a value"));
@@ -85,15 +95,12 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         };
         match arg.as_str() {
             "-h" | "--help" => return Err(USAGE.into()),
+            "--config" => parsed.config = value("--config")?.into(),
+            "--switch" => parsed.switch_once = Some(value("--switch")?),
             "--save" => parsed.save = Some(value("--save")?),
             "--min-speech" => parsed.filter.min_speech = seconds("--min-speech")?,
             "--max-speech" => parsed.filter.max_speech = seconds("--max-speech")?,
             "--min-gap" => parsed.filter.min_gap = seconds("--min-gap")?,
-            "--min-confidence" => {
-                parsed.min_confidence = value("--min-confidence")?
-                    .parse()
-                    .map_err(|_| "--min-confidence: not a number")?;
-            }
             "--no-filter" => parsed.filter.enabled = false,
             "--no-switch" => parsed.switch = false,
             option if option.starts_with('-') => {
@@ -106,36 +113,28 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
 }
 
 fn main() {
-    let mut command_line = std::env::args().skip(1).peekable();
-    if command_line.peek().is_some_and(|arg| arg == "--switch") {
-        let name = command_line.nth(1).unwrap_or_default();
-        if let Err(message) = switch_once(&name) {
-            eprintln!("voicy: {message}");
-            std::process::exit(1);
-        }
-        return;
-    }
-    let args = parse_args(command_line).unwrap_or_else(|message| {
+    let args = parse_args(std::env::args().skip(1)).unwrap_or_else(|message| {
         eprintln!("{message}");
         std::process::exit(2);
     });
-    if let Err(message) = run(&args) {
+    let result = match &args.switch_once {
+        Some(name) => switch_once(&args.config, name),
+        None => run(&args),
+    };
+    if let Err(message) = result {
         eprintln!("voicy: {message}");
         std::process::exit(1);
     }
 }
 
-/// `--switch NAME`: switches to the app, as if "go NAME" had been said. NAME
-/// may also be any desktop file id.
-fn switch_once(name: &str) -> Result<(), String> {
-    if name.is_empty() {
-        return Err(USAGE.into());
-    }
-    let desktop_id = apps::APPS
-        .iter()
-        .find(|app| app.spoken == name)
-        .map_or(name, |app| app.desktop_id);
-    switch::Switcher::connect()?.switch(desktop_id)?;
+/// `--switch NAME`: switches to the app, as if the prefix then NAME had been
+/// said. NAME may also be any desktop file id.
+fn switch_once(config: &Path, name: &str) -> Result<(), String> {
+    let config = Config::load(config)?;
+    let (desktop_id, class) = config.command_named(name).map_or((name, None), |command| {
+        (command.switch.as_str(), command.class.as_deref())
+    });
+    switch::Switcher::connect()?.switch(desktop_id, class)?;
     // A launch happens when KWin calls back: give it time to.
     std::thread::sleep(Duration::from_millis(500));
     Ok(())
@@ -175,8 +174,12 @@ struct Stats {
 }
 
 fn run(args: &Args) -> Result<(), String> {
+    let config = Config::load(&args.config)?;
     let started = Instant::now();
-    let mut vosk = vosk::Vosk::load()?;
+    let (mut vosk, left_out) = vosk::Vosk::load(config.phrases())?;
+    for message in left_out {
+        eprintln!("warning: {message}");
+    }
     let mut detector = earshot::Detector::default();
     eprintln!(
         "vosk loaded in {:.1}s; {} phrases",
@@ -236,23 +239,23 @@ fn run(args: &Args) -> Result<(), String> {
             decision.confidence,
             took.as_millis()
         );
-        match decision.app {
-            None => println!("{head}  -> no action ({detail})"),
-            Some(app) if decision.confidence < args.min_confidence => {
-                println!(
-                    "{head}  -> {}?  ignored: low confidence ({detail})",
-                    app.name
-                );
-            }
-            Some(app) => {
-                stats.actions += 1;
-                println!("{head}  -> ACTION {}  ({detail})", app.name);
-                if let Some(switcher) = &switcher
-                    && let Err(message) = switcher.switch(app.desktop_id)
-                {
-                    eprintln!("switching to {}: {message}", app.name);
-                }
-            }
+        let Some(command) = decision.command.map(|i| &config.commands[i]) else {
+            println!("{head}  -> no action ({detail})");
+            continue;
+        };
+        if decision.confidence < config.min_confidence {
+            println!(
+                "{head}  -> {}?  ignored: low confidence ({detail})",
+                command.name()
+            );
+            continue;
+        }
+        stats.actions += 1;
+        println!("{head}  -> ACTION {}  ({detail})", command.name());
+        if let Some(switcher) = &switcher
+            && let Err(message) = switcher.switch(&command.switch, command.class.as_deref())
+        {
+            eprintln!("switching to {}: {message}", command.switch);
         }
     }
 
@@ -322,17 +325,25 @@ mod tests {
     fn defaults() {
         let a = args("").unwrap();
         assert!(a.files.is_empty() && a.save.is_none() && a.switch && a.filter.enabled);
+        assert!(a.switch_once.is_none());
+        assert!(a.config.ends_with("voicy/config.toml"));
         assert_eq!(a.filter.max_speech, Duration::from_secs(2));
     }
 
     #[test]
     fn options_and_files() {
-        let a = args("--save segs --max-speech 1.5 --no-filter --no-switch a.wav b.wav").unwrap();
+        let a = args("--config c.toml --save segs --max-speech 1.5 --no-filter --no-switch a.wav")
+            .unwrap();
+        assert_eq!(a.config, PathBuf::from("c.toml"));
         assert!(!a.switch);
         assert_eq!(a.save.as_deref(), Some("segs"));
         assert_eq!(a.filter.max_speech, Duration::from_millis(1500));
         assert!(!a.filter.enabled);
-        assert_eq!(a.files, ["a.wav", "b.wav"]);
+        assert_eq!(a.files, ["a.wav"]);
+        assert_eq!(
+            args("--switch code").unwrap().switch_once.as_deref(),
+            Some("code")
+        );
     }
 
     #[test]
@@ -340,6 +351,7 @@ mod tests {
         assert!(args("--max-speech").is_err());
         assert!(args("--max-speech soon").is_err());
         assert!(args("--min-gap -1").is_err());
+        assert!(args("--switch").is_err());
         assert!(args("--loud").is_err());
     }
 
