@@ -21,9 +21,8 @@ microphone (cpal) -> earshot VAD -> segments -> filter -> Vosk, the config's phr
 Live, it uses about 0.2% of one core and 140 MB of RAM.
 
 **Tray icon**: a microphone cut out of a disc; a ring, barred in red, when
-voicy isn't listening. Left
-click starts or stops listening; the menu has Listen/Stop, Open config and
-Quit. Stopping frees the microphone and the model: about 25 MB remain. Each
+voicy isn't listening. Left click starts or stops listening; the menu has
+Listen/Stop, Open config and Quit. Stopping frees the microphone and the model: about 25 MB remain. Each
 start reads the config again.
 
 ## Install
