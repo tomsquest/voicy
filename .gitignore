@@ -1,12 +1,8 @@
-# Python-generated files
+/target
+
+# Python prototype
 __pycache__/
 *.py[oc]
-build/
-dist/
-wheels/
-*.egg-info
-
-# Virtual environments
 .venv
 
 # Segments saved with --save

@@ -1,39 +1,32 @@
 # voicy
 
-Say an app name, switch to it. A prototype: it listens all the time and prints
-what [NeuDecide](https://github.com/neuphonic/neudecide) would do with each
-short utterance. It doesn't switch anything yet.
+Say "go claude", switch to Claude. Voicy listens all the time and prints the
+app each "go <app>" command asks for. It doesn't switch anything yet.
 
 ```
-microphone -> Silero VAD -> segments -> isolated-word filter -> NeuDecide -> printed decision
+microphone (cpal) -> earshot VAD -> segments -> filter -> Vosk, 5 fixed phrases -> printed app
 ```
 
-- **Silero VAD** (ONNX, one thread) tells speech from silence, 32 ms at a time.
-- **Isolated-word filter**: only speech of 0.2 to 2 s, after at least 0.5 s of
-  silence, reaches the model. This replaces a wake word.
-- **NeuDecide** gets one tool per app (`switchToClaude`, ...) plus `noAction`,
-  and returns a call. The confidence is the lowest probability among the
-  tokens it chose (computed by voicy; NeuDecide has none).
+- **earshot**: voice activity detection in pure Rust, 16 ms frames.
+- **Filter**: only speech of 0.2 to 2 s, after at least 0.5 s of silence,
+  is decoded. Conversation is longer, and is ignored.
+- **Vosk** (French small model) can only answer one of "go claude",
+  "go copilote", "go firefox", "go terminal", "go code" (IntelliJ), or
+  `[unk]`. `libvosk` is loaded at run time; it and the model are downloaded
+  into `~/.cache/voicy` on first run (curl and unzip).
 
-## Setup
-
-The model is gated on Hugging Face: accept its conditions at
-https://huggingface.co/neuphonic/neudecide, then log in once:
-
-```bash
-uv run hf auth login
-```
+Live, it uses about 0.4% of one core and 140 MB of RAM.
 
 ## Run
 
 ```bash
-uv run voicy                      # microphone, Ctrl+C prints CPU and counts
-uv run voicy a.wav b.wav          # files, through the same pipeline
-uv run voicy --save segments/     # keep each segment as a WAV, for a test set
-uv run voicy --engine vosk        # Vosk (French model) limited to "go claude", "go code"... (src/voicy/vosk_decider.py)
-uv run voicy --schema enum        # one focusApp(app) tool instead of one per app
-uv run voicy --no-filter          # send every segment to the model
-uv run voicy --help
+cargo run --release                          # microphone; Ctrl+C prints CPU and RAM
+cargo run --release -- --save segments/      # keep each segment as a WAV
+cargo run --release -- segments/*.wav        # 16 kHz mono WAVs, same pipeline
+cargo run --release -- --help
 ```
 
-Apps and their descriptions are in `src/voicy/decider.py` (`APPS`).
+Apps and phrases are in `src/vosk.rs` (`APPS`).
+
+`prototype/` holds the Python prototype, with NeuDecide (English, speech to
+tool call) as the other engine.
