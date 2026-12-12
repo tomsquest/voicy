@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22">
+ <style id="current-color-scheme" type="text/css">.ColorScheme-Text { color:#232629; } .ColorScheme-NegativeText { color:#da4453; }</style>
+ <path class="ColorScheme-Text" fill="currentColor" fill-rule="evenodd" d="M1 11a10 10 0 1 0 20 0a10 10 0 1 0-20 0zM2.6 11a8.4 8.4 0 1 0 16.8 0a8.4 8.4 0 1 0-16.8 0zM4.6 5h3.9L11 12.2 13.5 5h3.9l-4.4 12.2h-4z"/>
+ <path class="ColorScheme-NegativeText" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M4.5 4.5l13 13"/>
+</svg>

@@ -1,4 +1,6 @@
-//! The tray icon: a microphone, crossed out when voicy isn't listening.
+//! The tray icon: a V cut out of a disc while voicy listens, a V in a ring
+//! when it doesn't. voicy's own icons, in the panel's text color: theme icons
+//! vary too much (Papirus draws a muted microphone at 35% opacity).
 //!
 //! Left click starts or stops listening; the menu also opens the config and
 //! quits. Built on ksni, which runs on zbus 5: move voicy to zbus 6 once ksni
@@ -27,9 +29,30 @@ pub struct Tray {
     /// Ends the listening loop at once, for Stop and Quit.
     interrupt: Arc<AtomicBool>,
     config: PathBuf,
+    icons: PathBuf,
 }
 
 pub type Handle = ksni::blocking::Handle<Tray>;
+
+/// The icons, by name, written where the tray host finds them.
+const ICONS: [(&str, &str); 2] = [
+    ("voicy-listening", include_str!("icons/voicy-listening.svg")),
+    ("voicy-stopped", include_str!("icons/voicy-stopped.svg")),
+];
+
+/// Writes the icons into `$XDG_RUNTIME_DIR/voicy/icons`, an icon theme
+/// directory, and returns it.
+fn write_icons() -> Result<PathBuf, String> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR isn't set")?;
+    let theme = PathBuf::from(runtime).join("voicy/icons");
+    let dir = theme.join("hicolor/scalable/status");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for (name, svg) in ICONS {
+        let path = dir.join(format!("{name}.svg"));
+        std::fs::write(&path, svg).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(theme)
+}
 
 /// Shows the tray icon, or says why it can't.
 pub fn spawn(
@@ -42,6 +65,7 @@ pub fn spawn(
         requests,
         interrupt,
         config,
+        icons: write_icons()?,
     }
     .spawn()
     .map_err(|e| format!("tray icon: {e}"))
@@ -84,8 +108,12 @@ impl ksni::Tray for Tray {
         "voicy".into()
     }
 
+    fn icon_theme_path(&self) -> String {
+        self.icons.to_string_lossy().into_owned()
+    }
+
     fn icon_name(&self) -> String {
-        if self.listening { "mic-on" } else { "mic-off" }.into()
+        ICONS[usize::from(!self.listening)].0.into()
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {
