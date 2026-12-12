@@ -1,72 +1,78 @@
 //! Cut a stream of frames into speech segments, from per-frame speech probabilities.
 
 use std::collections::VecDeque;
+use std::time::Duration;
 
 pub const SAMPLE_RATE: u32 = 16_000;
-pub const FRAME: usize = 256; // what earshot expects: 16 ms at 16 kHz
-pub const FRAME_SECS: f32 = FRAME as f32 / SAMPLE_RATE as f32;
+/// Samples in a frame: what earshot expects, 16 ms at 16 kHz.
+pub const FRAME: usize = 256;
+pub const FRAME_DURATION: Duration = Duration::from_millis(16);
+
+pub type Frame = [i16; FRAME];
+
+/// A segment starts on a frame at least this likely to be speech...
+const START: f32 = 0.5;
+/// ...and ends after `END_SILENCE_FRAMES` frames below this.
+const END: f32 = 0.35;
+const END_SILENCE_FRAMES: u32 = 25; // 400 ms
+/// Frames kept from before the start: 300 ms, as 200 ms lost the start of "passe sur".
+const PREROLL_FRAMES: usize = 19;
+/// A segment this long ends even without silence.
+const MAX_FRAMES: u32 = 1875; // 30 s
 
 pub struct Segment {
     /// 16 kHz mono, with pre-roll and trailing silence.
     pub samples: Vec<i16>,
-    /// First to last speech frame.
-    pub speech_secs: f32,
-    /// Silence since the previous segment ended (infinite for the first one).
-    pub gap_before: f32,
+    /// From the first to the last speech frame.
+    pub speech: Duration,
+    /// Silence since the previous segment ended; `None` for the first one.
+    pub gap_before: Option<Duration>,
 }
 
-/// Hysteresis on the speech probability: a segment starts when it reaches
-/// `START` and ends after `END_SILENCE` seconds below `END`.
+/// Hysteresis on the speech probability, frame by frame.
 pub struct Segmenter {
-    preroll: VecDeque<[i16; FRAME]>,
+    preroll: VecDeque<Frame>,
     current: Option<Current>,
-    frame_index: usize,
-    last_end: f32,
+    /// Index of the next frame.
+    frame: u32,
+    /// Frame after the previous segment's last speech frame.
+    last_end: Option<u32>,
 }
 
 struct Current {
     samples: Vec<i16>,
-    start: f32,
-    last_speech: f32,
-    silent_frames: usize,
-}
-
-const START: f32 = 0.5;
-const END: f32 = 0.35;
-const END_SILENCE: f32 = 0.4;
-const PREROLL: f32 = 0.3; // 0.2 s lost the start of "passe sur ..."
-const MAX_SECS: f32 = 30.0;
-
-fn frames(secs: f32) -> usize {
-    (secs / FRAME_SECS).round() as usize
+    start: u32,
+    last_speech: u32,
+    frames: u32,
+    silent_frames: u32,
 }
 
 impl Segmenter {
     pub fn new() -> Self {
         Self {
-            preroll: VecDeque::with_capacity(frames(PREROLL)),
+            preroll: VecDeque::with_capacity(PREROLL_FRAMES),
             current: None,
-            frame_index: 0,
-            last_end: f32::NEG_INFINITY,
+            frame: 0,
+            last_end: None,
         }
     }
 
-    /// Feed one frame; returns a segment when one just ended.
-    pub fn push(&mut self, frame: &[i16; FRAME], speech_prob: f32) -> Option<Segment> {
-        let now = self.frame_index as f32 * FRAME_SECS;
-        self.frame_index += 1;
+    /// Feeds one frame; returns a segment when one just ended.
+    pub fn push(&mut self, frame: &Frame, speech_prob: f32) -> Option<Segment> {
+        let now = self.frame;
+        self.frame += 1;
 
         let Some(current) = &mut self.current else {
-            if self.preroll.len() == frames(PREROLL) {
+            if self.preroll.len() == PREROLL_FRAMES {
                 self.preroll.pop_front();
             }
             self.preroll.push_back(*frame);
             if speech_prob >= START {
-                let samples = self.preroll.drain(..).flatten().collect();
                 self.current = Some(Current {
-                    samples,
+                    samples: self.preroll.drain(..).flatten().collect(),
                     start: now,
                     last_speech: now,
+                    frames: 1,
                     silent_frames: 0,
                 });
             }
@@ -74,25 +80,99 @@ impl Segmenter {
         };
 
         current.samples.extend_from_slice(frame);
+        current.frames += 1;
         if speech_prob >= END {
             current.silent_frames = 0;
             current.last_speech = now;
         } else {
             current.silent_frames += 1;
         }
-        if current.silent_frames < frames(END_SILENCE)
-            && current.samples.len() < frames(MAX_SECS) * FRAME
-        {
+        if current.silent_frames < END_SILENCE_FRAMES && current.frames < MAX_FRAMES {
             return None;
         }
+
         let current = self.current.take()?;
-        let end = current.last_speech + FRAME_SECS;
-        let gap_before = current.start - self.last_end;
-        self.last_end = end;
+        let end = current.last_speech + 1;
+        let gap_before = self
+            .last_end
+            .map(|last| FRAME_DURATION * (current.start - last));
+        self.last_end = Some(end);
         Some(Segment {
             samples: current.samples,
-            speech_secs: end - current.start,
+            speech: FRAME_DURATION * (end - current.start),
             gap_before,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SPEECH: f32 = 0.9;
+    const SILENCE: f32 = 0.0;
+
+    /// Feeds `n` frames of probability `prob`; returns the segments that ended.
+    fn feed(segmenter: &mut Segmenter, prob: f32, n: u32) -> Vec<Segment> {
+        (0..n)
+            .filter_map(|_| segmenter.push(&[0; FRAME], prob))
+            .collect()
+    }
+
+    #[test]
+    fn silence_makes_no_segment() {
+        let mut s = Segmenter::new();
+        assert!(feed(&mut s, SILENCE, 500).is_empty());
+    }
+
+    #[test]
+    fn speech_then_silence_makes_one_segment() {
+        let mut s = Segmenter::new();
+        assert!(feed(&mut s, SILENCE, 100).is_empty());
+        assert!(feed(&mut s, SPEECH, 50).is_empty());
+        let segments = feed(&mut s, SILENCE, END_SILENCE_FRAMES);
+        assert_eq!(segments.len(), 1);
+        let segment = &segments[0];
+        assert_eq!(segment.speech, FRAME_DURATION * 50);
+        assert_eq!(segment.gap_before, None);
+        // pre-roll, the start frame included, then speech and silence
+        let frames = PREROLL_FRAMES + 49 + usize::try_from(END_SILENCE_FRAMES).unwrap();
+        assert_eq!(segment.samples.len(), frames * FRAME);
+    }
+
+    #[test]
+    fn a_short_pause_doesnt_split_a_segment() {
+        let mut s = Segmenter::new();
+        feed(&mut s, SPEECH, 20);
+        assert!(feed(&mut s, SILENCE, END_SILENCE_FRAMES - 1).is_empty());
+        feed(&mut s, SPEECH, 20);
+        let segments = feed(&mut s, SILENCE, END_SILENCE_FRAMES);
+        assert_eq!(segments.len(), 1);
+        assert_eq!(
+            segments[0].speech,
+            FRAME_DURATION * (20 + END_SILENCE_FRAMES - 1 + 20)
+        );
+    }
+
+    #[test]
+    fn the_second_segment_knows_the_gap_before_it() {
+        let mut s = Segmenter::new();
+        feed(&mut s, SPEECH, 10);
+        feed(&mut s, SILENCE, END_SILENCE_FRAMES);
+        feed(&mut s, SILENCE, 30);
+        feed(&mut s, SPEECH, 10);
+        let segments = feed(&mut s, SILENCE, END_SILENCE_FRAMES);
+        assert_eq!(
+            segments[0].gap_before,
+            Some(FRAME_DURATION * (END_SILENCE_FRAMES + 30))
+        );
+    }
+
+    #[test]
+    fn endless_speech_is_cut() {
+        let mut s = Segmenter::new();
+        let segments = feed(&mut s, SPEECH, MAX_FRAMES + 10);
+        assert_eq!(segments.len(), 1);
+        assert_eq!(segments[0].speech, FRAME_DURATION * MAX_FRAMES);
     }
 }

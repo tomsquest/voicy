@@ -21,12 +21,19 @@ Live, it uses about 0.4% of one core and 140 MB of RAM.
 
 ```bash
 cargo run --release                          # microphone; Ctrl+C prints CPU and RAM
-cargo run --release -- --save segments/      # keep each segment as a WAV
+cargo run --release -- --save segments       # keep each segment as a WAV
 cargo run --release -- segments/*.wav        # 16 kHz mono WAVs, same pipeline
 cargo run --release -- --help
 ```
 
 Apps and phrases are in `src/vosk.rs` (`APPS`).
 
-`prototype/` holds the Python prototype, with NeuDecide (English, speech to
-tool call) as the other engine.
+## Develop
+
+Needs Rust 1.88+ and the ALSA headers (`libasound2-dev`).
+
+```bash
+cargo fmt
+cargo clippy --all-targets    # pedantic lints, set in Cargo.toml
+cargo test
+```

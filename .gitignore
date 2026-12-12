@@ -1,9 +1,4 @@
 /target
 
-# Python prototype
-__pycache__/
-*.py[oc]
-.venv
-
 # Segments saved with --save
 segments/

@@ -2,6 +2,9 @@
 name = "voicy"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
+description = "Always-on voice app switcher: say \"go claude\", get Claude"
+publish = false
 
 [dependencies]
 cpal = "0.18"
@@ -10,3 +13,18 @@ earshot = "2"
 hound = "3.5"
 libloading = "0.9"
 serde_json = "1"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_qualifications = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"
+dbg_macro = "warn"
+todo = "warn"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

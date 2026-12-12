@@ -1,4 +1,4 @@
-//! voicy: listen all the time, print the app each "go <app>" command asks for.
+//! voicy: listens all the time, prints the app each "go <app>" command asks for.
 
 mod audio;
 mod segmenter;
@@ -6,12 +6,13 @@ mod vosk;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use segmenter::{Segment, Segmenter};
+use segmenter::{Frame, Segment, Segmenter};
 
-const USAGE: &str = "usage: voicy [--save DIR] [--min-speech S] [--max-speech S] [--min-gap S] \
-[--min-confidence C] [--no-filter] [FILE.wav ...]
+const USAGE: &str = "\
+usage: voicy [--save DIR] [--min-speech S] [--max-speech S] [--min-gap S]
+             [--min-confidence C] [--no-filter] [FILE.wav ...]
 
 Listens to the microphone, or runs 16 kHz mono WAV files through the same pipeline.
 Say \"go claude\", \"go copilote\", \"go firefox\", \"go terminal\" or \"go code\".";
@@ -19,111 +20,99 @@ Say \"go claude\", \"go copilote\", \"go firefox\", \"go terminal\" or \"go code
 struct Args {
     files: Vec<String>,
     save: Option<String>,
-    min_speech: f32,
-    max_speech: f32,
-    min_gap: f32,
-    min_confidence: f32,
-    no_filter: bool,
+    filter: Filter,
+    min_confidence: f64,
 }
 
-fn parse_args() -> Result<Args, String> {
-    let mut args = Args {
+/// Keeps isolated, short utterances: commands, not conversation.
+struct Filter {
+    enabled: bool,
+    min_speech: Duration,
+    max_speech: Duration,
+    min_gap: Duration,
+}
+
+impl Filter {
+    /// Why this segment is dropped, if it is.
+    fn rejection(&self, segment: &Segment) -> Option<String> {
+        let secs = |d: Duration| d.as_secs_f32();
+        if !self.enabled {
+            return None;
+        }
+        if segment.speech < self.min_speech {
+            return Some(format!("too short (< {}s)", secs(self.min_speech)));
+        }
+        if segment.speech > self.max_speech {
+            return Some(format!("too long (> {}s)", secs(self.max_speech)));
+        }
+        let gap = segment.gap_before.filter(|&gap| gap < self.min_gap)?;
+        Some(format!(
+            "follows other speech ({:.1}s gap < {}s)",
+            secs(gap),
+            secs(self.min_gap)
+        ))
+    }
+}
+
+fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
+    let mut parsed = Args {
         files: vec![],
         save: None,
-        min_speech: 0.2,
-        max_speech: 2.0,
-        min_gap: 0.5,
+        filter: Filter {
+            enabled: true,
+            min_speech: Duration::from_millis(200),
+            max_speech: Duration::from_secs(2),
+            min_gap: Duration::from_millis(500),
+        },
         min_confidence: 0.6,
-        no_filter: false,
     };
-    let mut it = std::env::args().skip(1);
-    while let Some(arg) = it.next() {
-        let mut value = |name: &str| it.next().ok_or(format!("{name} needs a value"));
-        let mut number = |name: &str| -> Result<f32, String> {
+    while let Some(arg) = args.next() {
+        let mut value = |name: &str| args.next().ok_or(format!("{name} needs a value"));
+        let mut seconds = |name: &str| {
             value(name)?
                 .parse()
-                .map_err(|_| format!("{name}: not a number"))
+                .ok()
+                .and_then(|s| Duration::try_from_secs_f64(s).ok())
+                .ok_or(format!("{name}: not a number of seconds"))
         };
         match arg.as_str() {
             "-h" | "--help" => return Err(USAGE.into()),
-            "--save" => args.save = Some(value("--save")?),
-            "--min-speech" => args.min_speech = number("--min-speech")?,
-            "--max-speech" => args.max_speech = number("--max-speech")?,
-            "--min-gap" => args.min_gap = number("--min-gap")?,
-            "--min-confidence" => args.min_confidence = number("--min-confidence")?,
-            "--no-filter" => args.no_filter = true,
-            s if s.starts_with('-') => return Err(format!("unknown option {s}\n\n{USAGE}")),
-            _ => args.files.push(arg),
+            "--save" => parsed.save = Some(value("--save")?),
+            "--min-speech" => parsed.filter.min_speech = seconds("--min-speech")?,
+            "--max-speech" => parsed.filter.max_speech = seconds("--max-speech")?,
+            "--min-gap" => parsed.filter.min_gap = seconds("--min-gap")?,
+            "--min-confidence" => {
+                parsed.min_confidence = value("--min-confidence")?
+                    .parse()
+                    .map_err(|_| "--min-confidence: not a number")?;
+            }
+            "--no-filter" => parsed.filter.enabled = false,
+            option if option.starts_with('-') => {
+                return Err(format!("unknown option {option}\n\n{USAGE}"));
+            }
+            _ => parsed.files.push(arg),
         }
     }
-    Ok(args)
+    Ok(parsed)
 }
 
-/// Why the isolated-utterance filter drops this segment, if it does.
-fn rejection(segment: &Segment, args: &Args) -> Option<String> {
-    if args.no_filter {
-        None
-    } else if segment.speech_secs < args.min_speech {
-        Some(format!("too short (< {}s)", args.min_speech))
-    } else if segment.speech_secs > args.max_speech {
-        Some(format!("too long (> {}s)", args.max_speech))
-    } else if segment.gap_before < args.min_gap {
-        Some(format!(
-            "follows other speech ({:.1}s gap < {}s)",
-            segment.gap_before, args.min_gap
-        ))
-    } else {
-        None
+fn main() {
+    let args = parse_args(std::env::args().skip(1)).unwrap_or_else(|message| {
+        eprintln!("{message}");
+        std::process::exit(2);
+    });
+    if let Err(message) = run(&args) {
+        eprintln!("voicy: {message}");
+        std::process::exit(1);
     }
 }
 
 #[derive(Default)]
 struct Stats {
-    segments: usize,
-    decisions: usize,
-    actions: usize,
-    decide_secs: f32,
-}
-
-/// CPU seconds this process used, from /proc (Linux, 100 ticks a second).
-fn cpu_secs() -> f32 {
-    let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
-    let fields: Vec<&str> = stat
-        .rsplit_once(')')
-        .map(|(_, rest)| rest)
-        .unwrap_or("")
-        .split_whitespace()
-        .collect();
-    let ticks = |i: usize| {
-        fields
-            .get(i)
-            .and_then(|f| f.parse::<f32>().ok())
-            .unwrap_or(0.0)
-    };
-    (ticks(11) + ticks(12)) / 100.0
-}
-
-fn peak_rss_mb() -> f32 {
-    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-    status
-        .lines()
-        .find_map(|l| l.strip_prefix("VmHWM:"))
-        .and_then(|v| v.trim().trim_end_matches("kB").trim().parse::<f32>().ok())
-        .map_or(0.0, |kb| kb / 1024.0)
-}
-
-fn main() {
-    let args = match parse_args() {
-        Ok(args) => args,
-        Err(message) => {
-            eprintln!("{message}");
-            std::process::exit(2);
-        }
-    };
-    if let Err(message) = run(&args) {
-        eprintln!("voicy: {message}");
-        std::process::exit(1);
-    }
+    segments: u32,
+    decisions: u32,
+    actions: u32,
+    deciding: Duration,
 }
 
 fn run(args: &Args) -> Result<(), String> {
@@ -137,72 +126,75 @@ fn run(args: &Args) -> Result<(), String> {
     );
 
     let stop = Arc::new(AtomicBool::new(false));
-    let handler_stop = stop.clone();
-    ctrlc::set_handler(move || handler_stop.store(true, Ordering::Relaxed))
+    let on_ctrl_c = Arc::clone(&stop);
+    ctrlc::set_handler(move || on_ctrl_c.store(true, Ordering::Relaxed))
         .map_err(|e| e.to_string())?;
 
     let live = args.files.is_empty();
-    // Frames, with the index of the file they come from (0 from the microphone).
+    // Frames, with the index of the file they come from (0 for the microphone).
     let (_stream, frames): (
         Option<cpal::Stream>,
-        Box<dyn Iterator<Item = (usize, audio::Frame)>>,
+        Box<dyn Iterator<Item = (usize, Frame)>>,
     ) = if live {
-        let (stream, name, frames) = audio::microphone(stop.clone())?;
+        let (stream, name, frames) = audio::microphone(stop)?;
         eprintln!("listening on {name} (Ctrl+C to stop)");
-        (Some(stream), Box::new(frames.map(|f| (0, f))))
+        (Some(stream), Box::new(frames.map(|frame| (0, frame))))
     } else {
         let files = args
             .files
             .iter()
-            .map(|f| audio::file(f))
+            .map(|path| audio::file(path))
             .collect::<Result<Vec<_>, _>>()?;
-        (
-            None,
-            Box::new(
-                files
-                    .into_iter()
-                    .enumerate()
-                    .flat_map(|(i, f)| f.map(move |frame| (i, frame))),
-            ),
-        )
+        let frames = files
+            .into_iter()
+            .enumerate()
+            .flat_map(|(i, frames)| frames.map(move |frame| (i, frame)));
+        (None, Box::new(frames))
     };
 
-    let (start_wall, start_cpu) = (Instant::now(), cpu_secs());
+    let (listening, cpu_at_start) = (Instant::now(), cpu_time());
     let mut segmenter = Segmenter::new();
     let mut stats = Stats::default();
     for (file, frame) in frames {
-        let prob = detector.predict(&frame[..]).as_f32();
-        let Some(segment) = segmenter.push(&frame, prob) else {
+        let speech_prob = detector.predict(&frame[..]).as_f32();
+        let Some(segment) = segmenter.push(&frame, speech_prob) else {
             continue;
         };
         stats.segments += 1;
-        let mut head = match live {
-            true => format!("{:7.1}s", start_wall.elapsed().as_secs_f32()),
-            false => args.files[file].clone(),
+
+        let source = if live {
+            format!("{:7.1}s", listening.elapsed().as_secs_f32())
+        } else {
+            args.files[file].clone()
         };
-        head += &format!("  {:4.2}s speech", segment.speech_secs);
-        if let Some(dir) = &args.save {
-            head += &format!(" [{}]", audio::save(dir, &segment.samples)?);
-        }
-        if let Some(reason) = rejection(&segment, args) {
+        let saved = match &args.save {
+            Some(dir) => format!(" [{}]", audio::save(dir, &segment.samples)?),
+            None => String::new(),
+        };
+        let head = format!(
+            "{source}  {:4.2}s speech{saved}",
+            segment.speech.as_secs_f32()
+        );
+        if let Some(reason) = args.filter.rejection(&segment) {
             println!("{head}  -> ignored: {reason}");
             continue;
         }
-        let t = Instant::now();
+
+        let deciding = Instant::now();
         let decision = vosk.decide(&segment.samples);
-        let secs = t.elapsed().as_secs_f32();
+        let took = deciding.elapsed();
         stats.decisions += 1;
-        stats.decide_secs += secs;
+        stats.deciding += took;
         let detail = format!(
-            "heard \"{}\", conf {:.2}, {:.0} ms",
+            "heard \"{}\", conf {:.2}, {} ms",
             decision.heard,
             decision.confidence,
-            secs * 1000.0
+            took.as_millis()
         );
         match decision.app {
             None => println!("{head}  -> no action ({detail})"),
             Some(app) if decision.confidence < args.min_confidence => {
-                println!("{head}  -> {app}?  ignored: low confidence ({detail})")
+                println!("{head}  -> {app}?  ignored: low confidence ({detail})");
             }
             Some(app) => {
                 stats.actions += 1;
@@ -211,9 +203,9 @@ fn run(args: &Args) -> Result<(), String> {
         }
     }
 
-    let wall = start_wall.elapsed().as_secs_f32();
-    let cpu = cpu_secs() - start_cpu;
     let usage = if live {
+        let wall = listening.elapsed().as_secs_f32();
+        let cpu = cpu_time().saturating_sub(cpu_at_start).as_secs_f32();
         format!(
             "{wall:.0}s listened, CPU {cpu:.1}s = {:.1}% of one core | ",
             100.0 * cpu / wall
@@ -222,12 +214,94 @@ fn run(args: &Args) -> Result<(), String> {
         String::new()
     };
     eprintln!(
-        "{usage}{} segments, {} decisions ({:.0} ms avg), {} actions | peak RAM {:.0} MB",
+        "{usage}{} segments, {} decisions ({} ms avg), {} actions | peak RAM {} MB",
         stats.segments,
         stats.decisions,
-        1000.0 * stats.decide_secs / stats.decisions.max(1) as f32,
+        (stats.deciding / stats.decisions.max(1)).as_millis(),
         stats.actions,
-        peak_rss_mb()
+        peak_rss_kb() / 1024
     );
     Ok(())
+}
+
+/// CPU time this process used, from /proc (Linux, 100 clock ticks a second).
+fn cpu_time() -> Duration {
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+    // utime and stime: fields 14 and 15, counted after the ")" ending field 2
+    let ticks: u64 = stat
+        .rsplit_once(')')
+        .map_or("", |(_, rest)| rest)
+        .split_whitespace()
+        .skip(11)
+        .take(2)
+        .filter_map(|field| field.parse::<u64>().ok())
+        .sum();
+    Duration::from_millis(ticks * 10)
+}
+
+/// Peak resident memory of this process, from /proc.
+fn peak_rss_kb() -> u64 {
+    std::fs::read_to_string("/proc/self/status")
+        .unwrap_or_default()
+        .lines()
+        .find_map(|line| line.strip_prefix("VmHWM:"))
+        .and_then(|value| value.trim().trim_end_matches("kB").trim().parse().ok())
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(line: &str) -> Result<Args, String> {
+        parse_args(line.split_whitespace().map(String::from))
+    }
+
+    fn segment(speech_ms: u64, gap_ms: Option<u64>) -> Segment {
+        Segment {
+            samples: vec![],
+            speech: Duration::from_millis(speech_ms),
+            gap_before: gap_ms.map(Duration::from_millis),
+        }
+    }
+
+    #[test]
+    fn defaults() {
+        let a = args("").unwrap();
+        assert!(a.files.is_empty() && a.save.is_none() && a.filter.enabled);
+        assert_eq!(a.filter.max_speech, Duration::from_secs(2));
+    }
+
+    #[test]
+    fn options_and_files() {
+        let a = args("--save segs --max-speech 1.5 --no-filter a.wav b.wav").unwrap();
+        assert_eq!(a.save.as_deref(), Some("segs"));
+        assert_eq!(a.filter.max_speech, Duration::from_millis(1500));
+        assert!(!a.filter.enabled);
+        assert_eq!(a.files, ["a.wav", "b.wav"]);
+    }
+
+    #[test]
+    fn bad_options_are_refused() {
+        assert!(args("--max-speech").is_err());
+        assert!(args("--max-speech soon").is_err());
+        assert!(args("--min-gap -1").is_err());
+        assert!(args("--loud").is_err());
+    }
+
+    #[test]
+    fn the_filter_keeps_isolated_short_speech() {
+        let filter = args("").unwrap().filter;
+        assert!(filter.rejection(&segment(800, None)).is_none());
+        assert!(filter.rejection(&segment(800, Some(3000))).is_none());
+        assert!(filter.rejection(&segment(100, None)).is_some());
+        assert!(filter.rejection(&segment(2500, None)).is_some());
+        assert!(filter.rejection(&segment(800, Some(300))).is_some());
+    }
+
+    #[test]
+    fn no_filter_keeps_everything() {
+        let filter = args("--no-filter").unwrap().filter;
+        assert!(filter.rejection(&segment(10_000, Some(0))).is_none());
+    }
 }
