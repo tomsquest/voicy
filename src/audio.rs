@@ -82,7 +82,8 @@ pub fn save(dir: &str, samples: &[i16]) -> Result<String, String> {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_millis();
-    let path = format!("{dir}/{millis}.wav");
+    let path = std::path::Path::new(dir).join(format!("{millis}.wav"));
+    let path = path.to_string_lossy().into_owned();
     let spec = hound::WavSpec {
         channels: 1,
         sample_rate: SAMPLE_RATE,
