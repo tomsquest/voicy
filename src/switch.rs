@@ -35,11 +35,12 @@ impl Launcher {
 impl Switcher {
     /// Connects to the session bus, where the KWin script will call back.
     pub fn connect() -> Result<Self, String> {
-        let connection = zbus::block_on(
-            zbus::connection::Builder::session()
-                .serve_at(OBJECT, Launcher)
-                .build(),
-        )
+        let connection = zbus::block_on(async {
+            zbus::connection::Builder::session()?
+                .serve_at(OBJECT, Launcher)?
+                .build()
+                .await
+        })
         .map_err(|e| format!("session D-Bus: {e}"))?;
         let runtime = std::env::var_os("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR isn't set")?;
         let scripts = PathBuf::from(runtime).join("voicy");

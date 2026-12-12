@@ -16,13 +16,14 @@ Working list; delete this file once done.
 - [x] Config file (`~/.config/voicy/config.toml`): prefix, then each command: what is said, and the action (`switch = "firefox"`)
 - [x] Several names a command ("code", IntelliJ spelled "intel li j"); warn about words outside the model's vocabulary
 - [x] End-to-end tests on a few recordings (tests/recordings)
-- [ ] Sync the config: ~/.config/voicy linked from ~/Sync/dotenv (link-dotenv)
+- [x] Sync the config: ~/.config/voicy linked from ~/Sync/dotenv (link-dotenv)
 - [ ] Try saying "go intel li j" / "go intel i j" for IntelliJ
-- [ ] Tray icon (`ksni`, on zbus 5 until ksni moves to zbus 6): mic / muted mic; left click starts or stops; menu: Listen/Stop, Open config, Quit. Stop frees the mic and the model
+- [x] Tray icon (`ksni`, on zbus 5 until ksni moves to zbus 6): mic / muted mic; left click starts or stops; menu: Listen/Stop, Open config, Quit. Stop frees the mic and the model
 - [ ] `voicy setup`: install a systemd user service, from the downloaded binary
 - [ ] CI: fmt, clippy, tests on every push
 - [ ] Release workflow: push a tag, get the Linux binary on GitHub releases
-- [ ] Profile CPU and memory over a long run (leaks?)
+- [ ] Profile CPU and memory over a long run (leaks?). Known: ~2.5 MB more after each Stop/Listen (libvosk reloading the model?)
+- [ ] Try the tray: left click, menu, Open config
 
 ## Later
 

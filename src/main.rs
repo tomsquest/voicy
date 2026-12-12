@@ -4,18 +4,21 @@ mod audio;
 mod config;
 mod segmenter;
 mod switch;
+mod tray;
 mod vosk;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use config::Config;
 use segmenter::{Frame, Segment, Segmenter};
+use tray::Request;
 
 const USAGE: &str = "\
-usage: voicy [--config FILE] [--no-switch] [--save DIR] [--min-speech S] [--max-speech S]
+usage: voicy [--config FILE] [--no-tray] [--no-switch] [--save DIR] [--min-speech S] [--max-speech S]
              [--min-gap S] [--no-filter] [FILE.wav ...]
        voicy [--config FILE] --switch NAME
 
@@ -23,6 +26,7 @@ Listens to the microphone, and switches to the app each command asks for, on
 KDE Plasma 6: say the prefix, then a name, e.g. \"go firefox\". The commands are
 in ~/.config/voicy/config.toml, written on first run.
 
+--no-tray        no tray icon: listen until Ctrl+C
 --no-switch      only print the command heard
 --save DIR       save each speech segment as a WAV in DIR
 --min-speech, --max-speech, --min-gap, --no-filter
@@ -35,6 +39,7 @@ struct Args {
     config: PathBuf,
     files: Vec<String>,
     save: Option<String>,
+    tray: bool,
     switch: bool,
     switch_once: Option<String>,
     filter: Filter,
@@ -75,6 +80,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         config: Config::default_path(),
         files: vec![],
         save: None,
+        tray: true,
         switch: true,
         switch_once: None,
         filter: Filter {
@@ -103,6 +109,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--min-gap" => parsed.filter.min_gap = seconds("--min-gap")?,
             "--no-filter" => parsed.filter.enabled = false,
             "--no-switch" => parsed.switch = false,
+            "--no-tray" => parsed.tray = false,
             option if option.starts_with('-') => {
                 return Err(format!("unknown option {option}\n\n{USAGE}"));
             }
@@ -151,7 +158,7 @@ type Frames = (
 fn frames(files: &[String], stop: Arc<AtomicBool>) -> Result<Frames, String> {
     if files.is_empty() {
         let (stream, name, frames) = audio::microphone(stop)?;
-        eprintln!("listening on {name} (Ctrl+C to stop)");
+        eprintln!("listening on {name}");
         return Ok((Some(stream), Box::new(frames.map(|frame| (0, frame)))));
     }
     let files = files
@@ -174,6 +181,75 @@ struct Stats {
 }
 
 fn run(args: &Args) -> Result<(), String> {
+    if args.files.is_empty() {
+        run_live(args)
+    } else {
+        listen(args, None, &Arc::new(AtomicBool::new(false)))
+    }
+}
+
+/// Listens until Quit, or Ctrl+C. With the tray icon, Stop and Listen end and
+/// start listening sessions; without it, voicy listens once.
+fn run_live(args: &Args) -> Result<(), String> {
+    let (requests, received) = mpsc::channel();
+    let interrupt = Arc::new(AtomicBool::new(false));
+    let (on_ctrl_c, quit) = (Arc::clone(&interrupt), requests.clone());
+    ctrlc::set_handler(move || {
+        on_ctrl_c.store(true, Ordering::Relaxed);
+        let _ = quit.send(Request::Quit);
+    })
+    .map_err(|e| e.to_string())?;
+    let tray = if args.tray {
+        tray::spawn(requests, Arc::clone(&interrupt), args.config.clone())
+            .inspect_err(|message| eprintln!("warning: {message}"))
+            .ok()
+    } else {
+        None
+    };
+    let show = |listening: bool| {
+        if let Some(tray) = &tray {
+            tray.update(|tray| tray.listening = listening);
+        }
+    };
+    let switcher = if args.switch {
+        Some(switch::Switcher::connect()?)
+    } else {
+        None
+    };
+
+    let mut request = Request::Listen;
+    loop {
+        if matches!(request, Request::Listen) {
+            interrupt.store(false, Ordering::Relaxed);
+            show(true);
+            let listened = listen(args, switcher.as_ref(), &interrupt);
+            release_memory();
+            show(false);
+            match (listened, &tray) {
+                (Err(message), Some(_)) => eprintln!("voicy: {message}"),
+                (listened, None) => return listened,
+                (Ok(()), Some(_)) => {}
+            }
+            eprintln!("stopped");
+        }
+        // The last request counts: Listen clicked twice, then Stop, is Stop.
+        request = match received.try_iter().last() {
+            Some(request) => request,
+            None => received.recv().unwrap_or(Request::Quit),
+        };
+        if matches!(request, Request::Quit) {
+            return Ok(());
+        }
+    }
+}
+
+/// One listening session, on the microphone until `interrupt` is set, or on
+/// the files: loads the config and Vosk, and frees them when done.
+fn listen(
+    args: &Args,
+    switcher: Option<&switch::Switcher>,
+    interrupt: &Arc<AtomicBool>,
+) -> Result<(), String> {
     let config = Config::load(&args.config)?;
     let started = Instant::now();
     let (mut vosk, left_out) = vosk::Vosk::load(config.phrases())?;
@@ -186,19 +262,8 @@ fn run(args: &Args) -> Result<(), String> {
         started.elapsed().as_secs_f32(),
         vosk.phrase_count()
     );
-
-    let stop = Arc::new(AtomicBool::new(false));
-    let on_ctrl_c = Arc::clone(&stop);
-    ctrlc::set_handler(move || on_ctrl_c.store(true, Ordering::Relaxed))
-        .map_err(|e| e.to_string())?;
-
     let live = args.files.is_empty();
-    let switcher = if live && args.switch {
-        Some(switch::Switcher::connect()?)
-    } else {
-        None
-    };
-    let (_stream, frames) = frames(&args.files, stop)?;
+    let (_stream, frames) = frames(&args.files, Arc::clone(interrupt))?;
 
     let (listening, cpu_at_start) = (Instant::now(), cpu_time());
     let mut segmenter = Segmenter::new();
@@ -209,7 +274,6 @@ fn run(args: &Args) -> Result<(), String> {
             continue;
         };
         stats.segments += 1;
-
         let source = if live {
             format!("{:7.1}s", listening.elapsed().as_secs_f32())
         } else {
@@ -227,17 +291,15 @@ fn run(args: &Args) -> Result<(), String> {
             println!("{head}  -> ignored: {reason}");
             continue;
         }
-
         let deciding = Instant::now();
         let decision = vosk.decide(&segment.samples);
-        let took = deciding.elapsed();
         stats.decisions += 1;
-        stats.deciding += took;
+        stats.deciding += deciding.elapsed();
         let detail = format!(
             "heard \"{}\", conf {:.2}, {} ms",
             decision.heard,
             decision.confidence,
-            took.as_millis()
+            deciding.elapsed().as_millis()
         );
         let Some(command) = decision.command.map(|i| &config.commands[i]) else {
             println!("{head}  -> no action ({detail})");
@@ -252,7 +314,7 @@ fn run(args: &Args) -> Result<(), String> {
         }
         stats.actions += 1;
         println!("{head}  -> ACTION {}  ({detail})", command.name());
-        if let Some(switcher) = &switcher
+        if let Some(switcher) = switcher
             && let Err(message) = switcher.switch(&command.switch, command.class.as_deref())
         {
             eprintln!("switching to {}: {message}", command.switch);
@@ -275,7 +337,7 @@ fn run(args: &Args) -> Result<(), String> {
         stats.decisions,
         (stats.deciding / stats.decisions.max(1)).as_millis(),
         stats.actions,
-        peak_rss_kb() / 1024
+        memory_kb("VmHWM") / 1024
     );
     Ok(())
 }
@@ -295,12 +357,25 @@ fn cpu_time() -> Duration {
     Duration::from_millis(ticks * 10)
 }
 
-/// Peak resident memory of this process, from /proc.
-fn peak_rss_kb() -> u64 {
+/// Hands the memory freed by the last session back to the system: glibc
+/// keeps the heap the model used, about 110 MB, otherwise.
+fn release_memory() {
+    unsafe extern "C" {
+        /// glibc's; Linux builds of voicy link glibc, as cpal needs ALSA.
+        fn malloc_trim(pad: usize) -> std::ffi::c_int;
+    }
+    // SAFETY: malloc_trim only returns free heap pages to the system.
+    unsafe {
+        malloc_trim(0);
+    }
+}
+
+/// This process's memory, from /proc: `VmRSS` now, `VmHWM` at its peak.
+fn memory_kb(field: &str) -> u64 {
     std::fs::read_to_string("/proc/self/status")
         .unwrap_or_default()
         .lines()
-        .find_map(|line| line.strip_prefix("VmHWM:"))
+        .find_map(|line| line.strip_prefix(field)?.strip_prefix(':'))
         .and_then(|value| value.trim().trim_end_matches("kB").trim().parse().ok())
         .unwrap_or(0)
 }
@@ -335,7 +410,7 @@ mod tests {
         let a = args("--config c.toml --save segs --max-speech 1.5 --no-filter --no-switch a.wav")
             .unwrap();
         assert_eq!(a.config, PathBuf::from("c.toml"));
-        assert!(!a.switch);
+        assert!(!a.switch && a.tray && !args("--no-tray").unwrap().tray);
         assert_eq!(a.save.as_deref(), Some("segs"));
         assert_eq!(a.filter.max_speech, Duration::from_millis(1500));
         assert!(!a.filter.enabled);

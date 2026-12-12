@@ -18,12 +18,18 @@ microphone (cpal) -> earshot VAD -> segments -> filter -> Vosk, the config's phr
   already active. With no window, the script calls voicy back, and voicy
   launches the app from its desktop file.
 
-Live, it uses about 0.4% of one core and 140 MB of RAM.
+Live, it uses about 0.2% of one core and 140 MB of RAM.
+
+**Tray icon**: a microphone, crossed out when voicy isn't listening. Left
+click starts or stops listening; the menu has Listen/Stop, Open config and
+Quit. Stopping frees the microphone and the model: about 25 MB remain. Each
+start reads the config again.
 
 ## Run
 
 ```bash
-cargo run --release                          # microphone; Ctrl+C prints CPU and RAM
+cargo run --release                          # microphone and tray icon; Ctrl+C quits
+cargo run --release -- --no-tray             # no tray icon
 cargo run --release -- --no-switch           # only print the app asked for
 cargo run --release -- --switch firefox      # switch once, as if "go firefox" was said
 cargo run --release -- --save segments       # keep each segment as a WAV
