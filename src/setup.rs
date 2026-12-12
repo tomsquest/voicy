@@ -101,7 +101,7 @@ pub fn run(remove: bool, yes: bool) -> Result<(), String> {
     systemctl(&["enable", SERVICE])?;
     systemctl(&["restart", SERVICE])?;
     println!(
-        "voicy is running: look for its V in the tray.\n\
+        "voicy is running: look for its icon in the tray.\n\
          Logs: journalctl --user -u voicy -f\n\
          Undo: voicy setup --remove"
     );

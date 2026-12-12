@@ -1,6 +1,7 @@
-//! The tray icon: a V cut out of a disc while voicy listens, a V in a ring
-//! when it doesn't. voicy's own icons, in the panel's text color: theme icons
-//! vary too much (Papirus draws a muted microphone at 35% opacity).
+//! The tray icon: a microphone in a ring, barred in red when voicy isn't
+//! listening. The ring tells it from the desktop's own microphone icon. They
+//! are voicy's own icons, in the panel's text color: theme icons vary too much
+//! (Papirus draws a muted microphone at 35% opacity).
 //!
 //! Left click starts or stops listening; the menu also opens the config and
 //! quits. Built on ksni, which runs on zbus 5: move voicy to zbus 6 once ksni
@@ -29,29 +30,41 @@ pub struct Tray {
     /// Ends the listening loop at once, for Stop and Quit.
     interrupt: Arc<AtomicBool>,
     config: PathBuf,
-    icons: PathBuf,
+    /// The icon theme directory, and the listening and stopped icons' names.
+    icons: (PathBuf, [String; 2]),
 }
 
 pub type Handle = ksni::blocking::Handle<Tray>;
 
-/// The icons, by name, written where the tray host finds them.
+/// The listening and stopped icons.
 const ICONS: [(&str, &str); 2] = [
     ("voicy-listening", include_str!("icons/voicy-listening.svg")),
     ("voicy-stopped", include_str!("icons/voicy-stopped.svg")),
 ];
 
 /// Writes the icons into `$XDG_RUNTIME_DIR/voicy/icons`, an icon theme
-/// directory, and returns it.
-fn write_icons() -> Result<PathBuf, String> {
+/// directory, and returns it with their names. A name ends with a hash of the
+/// icon, so that the tray host can't show a cached older drawing.
+fn write_icons() -> Result<(PathBuf, [String; 2]), String> {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR isn't set")?;
     let theme = PathBuf::from(runtime).join("voicy/icons");
     let dir = theme.join("hicolor/scalable/status");
+    let _ = std::fs::remove_dir_all(&dir); // older drawings
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    for (name, svg) in ICONS {
-        let path = dir.join(format!("{name}.svg"));
+    let mut names = [String::new(), String::new()];
+    for ((name, svg), named) in ICONS.iter().zip(&mut names) {
+        *named = format!("{name}-{:08x}", fnv1a(svg));
+        let path = dir.join(format!("{named}.svg"));
         std::fs::write(&path, svg).map_err(|e| format!("{}: {e}", path.display()))?;
     }
-    Ok(theme)
+    Ok((theme, names))
+}
+
+/// FNV-1a, 32 bits: stable across builds, unlike std's hasher.
+fn fnv1a(text: &str) -> u32 {
+    text.bytes().fold(0x811c_9dc5, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    })
 }
 
 /// Shows the tray icon, or says why it can't.
@@ -109,11 +122,11 @@ impl ksni::Tray for Tray {
     }
 
     fn icon_theme_path(&self) -> String {
-        self.icons.to_string_lossy().into_owned()
+        self.icons.0.to_string_lossy().into_owned()
     }
 
     fn icon_name(&self) -> String {
-        ICONS[usize::from(!self.listening)].0.into()
+        self.icons.1[usize::from(!self.listening)].clone()
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {
@@ -145,4 +158,16 @@ fn item(label: &str, icon: &str, activate: fn(&mut Tray)) -> MenuItem<Tray> {
         ..StandardItem::default()
     }
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icon_names_change_with_the_drawing() {
+        assert_eq!(fnv1a(""), 0x811c_9dc5);
+        assert_eq!(fnv1a("a"), 0xe40c_292c);
+        assert_ne!(fnv1a(ICONS[0].1), fnv1a(ICONS[1].1));
+    }
 }
