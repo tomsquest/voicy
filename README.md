@@ -1,10 +1,10 @@
 # voicy
 
-Say "go claude", switch to Claude. Voicy listens all the time and prints the
-app each "go <app>" command asks for. It doesn't switch anything yet.
+Say "go claude", switch to Claude. Voicy listens all the time and switches to
+the app each "go <app>" command asks for, on KDE Plasma 6.
 
 ```
-microphone (cpal) -> earshot VAD -> segments -> filter -> Vosk, 5 fixed phrases -> printed app
+microphone (cpal) -> earshot VAD -> segments -> filter -> Vosk, 5 fixed phrases -> KWin
 ```
 
 - **earshot**: voice activity detection in pure Rust, 16 ms frames.
@@ -14,6 +14,10 @@ microphone (cpal) -> earshot VAD -> segments -> filter -> Vosk, 5 fixed phrases 
   "go copilote", "go firefox", "go terminal", "go code" (IntelliJ), or
   `[unk]`. `libvosk` is loaded at run time; it and the model are downloaded
   into `~/.cache/voicy` on first run (curl and unzip).
+- **Switching**: over D-Bus (zbus), voicy loads a one-shot KWin script that
+  raises the app's most recent window, or cycles its windows when one is
+  already active. With no window, the script calls voicy back, and voicy
+  launches the app from its desktop file.
 
 Live, it uses about 0.4% of one core and 140 MB of RAM.
 
@@ -21,12 +25,14 @@ Live, it uses about 0.4% of one core and 140 MB of RAM.
 
 ```bash
 cargo run --release                          # microphone; Ctrl+C prints CPU and RAM
+cargo run --release -- --no-switch           # only print the app asked for
+cargo run --release -- --switch firefox      # switch once, as if "go firefox" was said
 cargo run --release -- --save segments       # keep each segment as a WAV
 cargo run --release -- segments/*.wav        # 16 kHz mono WAVs, same pipeline
 cargo run --release -- --help
 ```
 
-Apps and phrases are in `src/vosk.rs` (`APPS`).
+Apps, what is said for each, and their desktop file ids are in `src/apps.rs`.
 
 ## Develop
 

@@ -1,7 +1,9 @@
-//! voicy: listens all the time, prints the app each "go <app>" command asks for.
+//! voicy: listens all the time, switches to the app each "go <app>" command asks for.
 
+mod apps;
 mod audio;
 mod segmenter;
+mod switch;
 mod vosk;
 
 use std::sync::Arc;
@@ -11,15 +13,20 @@ use std::time::{Duration, Instant};
 use segmenter::{Frame, Segment, Segmenter};
 
 const USAGE: &str = "\
-usage: voicy [--save DIR] [--min-speech S] [--max-speech S] [--min-gap S]
+usage: voicy --switch NAME
+       voicy [--no-switch] [--save DIR] [--min-speech S] [--max-speech S] [--min-gap S]
              [--min-confidence C] [--no-filter] [FILE.wav ...]
 
-Listens to the microphone, or runs 16 kHz mono WAV files through the same pipeline.
+Listens to the microphone and switches to the app asked for (KDE Plasma 6), or
+only prints it with --no-switch. With files, runs 16 kHz mono WAVs through the
+same pipeline, and only prints. --switch NAME switches to the app once,
+as if \"go NAME\" had been said, and exits; NAME may also be a desktop file id.
 Say \"go claude\", \"go copilote\", \"go firefox\", \"go terminal\" or \"go code\".";
 
 struct Args {
     files: Vec<String>,
     save: Option<String>,
+    switch: bool,
     filter: Filter,
     min_confidence: f64,
 }
@@ -58,6 +65,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut parsed = Args {
         files: vec![],
         save: None,
+        switch: true,
         filter: Filter {
             enabled: true,
             min_speech: Duration::from_millis(200),
@@ -87,6 +95,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
                     .map_err(|_| "--min-confidence: not a number")?;
             }
             "--no-filter" => parsed.filter.enabled = false,
+            "--no-switch" => parsed.switch = false,
             option if option.starts_with('-') => {
                 return Err(format!("unknown option {option}\n\n{USAGE}"));
             }
@@ -97,7 +106,16 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
 }
 
 fn main() {
-    let args = parse_args(std::env::args().skip(1)).unwrap_or_else(|message| {
+    let mut command_line = std::env::args().skip(1).peekable();
+    if command_line.peek().is_some_and(|arg| arg == "--switch") {
+        let name = command_line.nth(1).unwrap_or_default();
+        if let Err(message) = switch_once(&name) {
+            eprintln!("voicy: {message}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    let args = parse_args(command_line).unwrap_or_else(|message| {
         eprintln!("{message}");
         std::process::exit(2);
     });
@@ -105,6 +123,47 @@ fn main() {
         eprintln!("voicy: {message}");
         std::process::exit(1);
     }
+}
+
+/// `--switch NAME`: switches to the app, as if "go NAME" had been said. NAME
+/// may also be any desktop file id.
+fn switch_once(name: &str) -> Result<(), String> {
+    if name.is_empty() {
+        return Err(USAGE.into());
+    }
+    let desktop_id = apps::APPS
+        .iter()
+        .find(|app| app.spoken == name)
+        .map_or(name, |app| app.desktop_id);
+    switch::Switcher::connect()?.switch(desktop_id)?;
+    // A launch happens when KWin calls back: give it time to.
+    std::thread::sleep(Duration::from_millis(500));
+    Ok(())
+}
+
+/// Frames, with the index of the file they come from (0 for the microphone),
+/// and the microphone's stream, to keep alive while reading them.
+type Frames = (
+    Option<cpal::Stream>,
+    Box<dyn Iterator<Item = (usize, Frame)>>,
+);
+
+/// The files' frames, or the microphone's when there is no file.
+fn frames(files: &[String], stop: Arc<AtomicBool>) -> Result<Frames, String> {
+    if files.is_empty() {
+        let (stream, name, frames) = audio::microphone(stop)?;
+        eprintln!("listening on {name} (Ctrl+C to stop)");
+        return Ok((Some(stream), Box::new(frames.map(|frame| (0, frame)))));
+    }
+    let files = files
+        .iter()
+        .map(|path| audio::file(path))
+        .collect::<Result<Vec<_>, _>>()?;
+    let frames = files
+        .into_iter()
+        .enumerate()
+        .flat_map(|(i, frames)| frames.map(move |frame| (i, frame)));
+    Ok((None, Box::new(frames)))
 }
 
 #[derive(Default)]
@@ -131,26 +190,12 @@ fn run(args: &Args) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
 
     let live = args.files.is_empty();
-    // Frames, with the index of the file they come from (0 for the microphone).
-    let (_stream, frames): (
-        Option<cpal::Stream>,
-        Box<dyn Iterator<Item = (usize, Frame)>>,
-    ) = if live {
-        let (stream, name, frames) = audio::microphone(stop)?;
-        eprintln!("listening on {name} (Ctrl+C to stop)");
-        (Some(stream), Box::new(frames.map(|frame| (0, frame))))
+    let switcher = if live && args.switch {
+        Some(switch::Switcher::connect()?)
     } else {
-        let files = args
-            .files
-            .iter()
-            .map(|path| audio::file(path))
-            .collect::<Result<Vec<_>, _>>()?;
-        let frames = files
-            .into_iter()
-            .enumerate()
-            .flat_map(|(i, frames)| frames.map(move |frame| (i, frame)));
-        (None, Box::new(frames))
+        None
     };
+    let (_stream, frames) = frames(&args.files, stop)?;
 
     let (listening, cpu_at_start) = (Instant::now(), cpu_time());
     let mut segmenter = Segmenter::new();
@@ -194,11 +239,19 @@ fn run(args: &Args) -> Result<(), String> {
         match decision.app {
             None => println!("{head}  -> no action ({detail})"),
             Some(app) if decision.confidence < args.min_confidence => {
-                println!("{head}  -> {app}?  ignored: low confidence ({detail})");
+                println!(
+                    "{head}  -> {}?  ignored: low confidence ({detail})",
+                    app.name
+                );
             }
             Some(app) => {
                 stats.actions += 1;
-                println!("{head}  -> ACTION {app}  ({detail})");
+                println!("{head}  -> ACTION {}  ({detail})", app.name);
+                if let Some(switcher) = &switcher
+                    && let Err(message) = switcher.switch(app.desktop_id)
+                {
+                    eprintln!("switching to {}: {message}", app.name);
+                }
             }
         }
     }
@@ -268,13 +321,14 @@ mod tests {
     #[test]
     fn defaults() {
         let a = args("").unwrap();
-        assert!(a.files.is_empty() && a.save.is_none() && a.filter.enabled);
+        assert!(a.files.is_empty() && a.save.is_none() && a.switch && a.filter.enabled);
         assert_eq!(a.filter.max_speech, Duration::from_secs(2));
     }
 
     #[test]
     fn options_and_files() {
-        let a = args("--save segs --max-speech 1.5 --no-filter a.wav b.wav").unwrap();
+        let a = args("--save segs --max-speech 1.5 --no-filter --no-switch a.wav b.wav").unwrap();
+        assert!(!a.switch);
         assert_eq!(a.save.as_deref(), Some("segs"));
         assert_eq!(a.filter.max_speech, Duration::from_millis(1500));
         assert!(!a.filter.enabled);

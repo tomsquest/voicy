@@ -9,6 +9,7 @@ use std::process::Command;
 
 use libloading::Library;
 
+use crate::apps::{APPS, App};
 use crate::segmenter::SAMPLE_RATE;
 
 const LIB: &str = "vosk-linux-x86_64-0.3.45";
@@ -20,18 +21,10 @@ const MODEL_URL: &str = "https://alphacephei.com/vosk/models/vosk-model-small-fr
 /// Required before every name: names alone fired on noise ("code", "zizi" -> "idea")
 /// and on French phrases ("sur claude" -> "copilote").
 const PREFIX: &str = "go";
-/// Each app, and how it is said, in words the model knows (it lacks "copilot").
-const APPS: [(&str, &str); 5] = [
-    ("Claude", "claude"),
-    ("Copilot", "copilote"),
-    ("Firefox", "firefox"),
-    ("Terminal", "terminal"),
-    ("IntelliJ", "code"),
-];
 
 pub struct Decision {
     /// The app asked for, when Vosk heard exactly one of the phrases.
-    pub app: Option<&'static str>,
+    pub app: Option<&'static App>,
     pub heard: String,
     /// The lowest word confidence; 1 when no word was heard.
     pub confidence: f64,
@@ -45,7 +38,7 @@ pub struct Vosk {
     recognizer: Recognizer,
     accept: unsafe extern "C" fn(Recognizer, *const c_short, c_int) -> c_int,
     final_result: unsafe extern "C" fn(Recognizer) -> *const c_char,
-    phrases: Vec<(String, &'static str)>,
+    phrases: Vec<(String, &'static App)>,
 }
 
 impl Vosk {
@@ -135,15 +128,15 @@ impl Vosk {
 }
 
 /// Every phrase the recognizer may answer, and the app it asks for.
-fn phrases() -> Vec<(String, &'static str)> {
+fn phrases() -> Vec<(String, &'static App)> {
     APPS.iter()
-        .map(|&(app, name)| (format!("{PREFIX} {name}"), app))
+        .map(|app| (format!("{PREFIX} {}", app.spoken), app))
         .collect()
 }
 
 /// Reads Vosk's final result. Only an exact phrase counts: "go [unk]", or
 /// "code" alone, ask for nothing.
-fn decision(json: &str, phrases: &[(String, &'static str)]) -> Decision {
+fn decision(json: &str, phrases: &[(String, &'static App)]) -> Decision {
     let result: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
     let heard = result["text"].as_str().unwrap_or_default().to_string();
     let app = phrases
@@ -219,7 +212,7 @@ mod tests {
             r#"{"result": [{"conf": 0.9, "word": "go"}, {"conf": 0.7, "word": "code"}],
                 "text": "go code"}"#,
         );
-        assert_eq!(d.app, Some("IntelliJ"));
+        assert_eq!(d.app.map(|app| app.name), Some("IntelliJ"));
         assert!((d.confidence - 0.7).abs() < 1e-9);
     }
 
@@ -227,7 +220,7 @@ mod tests {
     fn anything_else_asks_for_nothing() {
         for text in ["code", "go", "go [unk]", "go claude code", ""] {
             let d = decide(&format!(r#"{{"text": "{text}"}}"#));
-            assert_eq!(d.app, None, "{text:?}");
+            assert!(d.app.is_none(), "{text:?}");
             assert_eq!(d.heard, text);
         }
     }
@@ -235,7 +228,7 @@ mod tests {
     #[test]
     fn garbage_asks_for_nothing() {
         let d = decide("not json");
-        assert_eq!(d.app, None);
+        assert!(d.app.is_none());
         assert!((d.confidence - 1.0).abs() < 1e-9);
     }
 }

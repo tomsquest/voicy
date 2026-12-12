@@ -62,7 +62,7 @@ pub fn microphone(
 
 /// A WAV file's frames, with a second of silence on each side so that its
 /// speech starts and ends as a segment. 16 kHz mono 16-bit only.
-pub fn file(path: &str) -> Result<impl Iterator<Item = Frame>, String> {
+pub fn file(path: &str) -> Result<impl Iterator<Item = Frame> + use<>, String> {
     let mut reader = hound::WavReader::open(path).map_err(|e| format!("{path}: {e}"))?;
     let spec = reader.spec();
     if spec.sample_rate != SAMPLE_RATE || spec.channels != 1 || spec.bits_per_sample != 16 {
