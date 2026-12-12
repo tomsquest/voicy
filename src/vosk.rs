@@ -10,6 +10,7 @@ use std::process::Command;
 use libloading::Library;
 
 use crate::segmenter::SAMPLE_RATE;
+use crate::sys;
 
 const LIB: &str = "vosk-linux-x86_64-0.3.45";
 const LIB_URL: &str =
@@ -47,7 +48,7 @@ impl Vosk {
     /// for `phrases`. Also returns why some phrases were left out: a word
     /// missing from the model's vocabulary.
     pub fn load(phrases: Vec<(String, usize)>) -> Result<(Self, Vec<String>), String> {
-        let cache = cache_dir();
+        let cache = sys::xdg_dir("XDG_CACHE_HOME", ".cache").join("voicy");
         let lib_path = fetched(&cache, LIB, LIB_URL)?.join("libvosk.so");
         let model_path = fetched(&cache, MODEL, MODEL_URL)?;
         let model_path = model_path.to_str().ok_or("the cache path isn't UTF-8")?;
@@ -61,31 +62,19 @@ impl Vosk {
         unsafe {
             let lib = Library::new(&lib_path)
                 .map_err(|e| format!("loading {}: {e}", lib_path.display()))?;
-            let missing = |e| format!("libvosk: {e}");
-            let set_log_level = *lib
-                .get::<unsafe extern "C" fn(c_int)>(b"vosk_set_log_level")
-                .map_err(missing)?;
-            let model_new = *lib
-                .get::<unsafe extern "C" fn(*const c_char) -> Model>(b"vosk_model_new")
-                .map_err(missing)?;
-            let find_word = *lib
-                .get::<unsafe extern "C" fn(Model, *const c_char) -> c_int>(b"vosk_model_find_word")
-                .map_err(missing)?;
-            let recognizer_new = *lib
-                .get::<unsafe extern "C" fn(Model, c_float, *const c_char) -> Recognizer>(
-                    b"vosk_recognizer_new_grm",
-                )
-                .map_err(missing)?;
-            let set_words = *lib
-                .get::<unsafe extern "C" fn(Recognizer, c_int)>(b"vosk_recognizer_set_words")
-                .map_err(missing)?;
-            let accept = *lib
-                .get(b"vosk_recognizer_accept_waveform_s")
-                .map_err(missing)?;
-            let final_result = *lib.get(b"vosk_recognizer_final_result").map_err(missing)?;
-            let recognizer_free = *lib.get(b"vosk_recognizer_free").map_err(missing)?;
-            let model_free: unsafe extern "C" fn(Model) =
-                *lib.get(b"vosk_model_free").map_err(missing)?;
+            let set_log_level: unsafe extern "C" fn(c_int) = sym(&lib, b"vosk_set_log_level")?;
+            let model_new: unsafe extern "C" fn(*const c_char) -> Model =
+                sym(&lib, b"vosk_model_new")?;
+            let find_word: unsafe extern "C" fn(Model, *const c_char) -> c_int =
+                sym(&lib, b"vosk_model_find_word")?;
+            let recognizer_new: unsafe extern "C" fn(Model, c_float, *const c_char) -> Recognizer =
+                sym(&lib, b"vosk_recognizer_new_grm")?;
+            let set_words: unsafe extern "C" fn(Recognizer, c_int) =
+                sym(&lib, b"vosk_recognizer_set_words")?;
+            let accept = sym(&lib, b"vosk_recognizer_accept_waveform_s")?;
+            let final_result = sym(&lib, b"vosk_recognizer_final_result")?;
+            let recognizer_free = sym(&lib, b"vosk_recognizer_free")?;
+            let model_free: unsafe extern "C" fn(Model) = sym(&lib, b"vosk_model_free")?;
 
             set_log_level(-1);
             let model = model_new(model_path.as_ptr());
@@ -209,37 +198,44 @@ fn decision(json: &str, phrases: &[(String, usize)]) -> Decision {
     }
 }
 
-fn cache_dir() -> PathBuf {
-    std::env::var_os("XDG_CACHE_HOME")
-        .map_or_else(
-            || PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cache"),
-            PathBuf::from,
-        )
-        .join("voicy")
+/// A function from libvosk, by name.
+///
+/// # Safety
+/// `T` must be the function's type, as `vosk_api.h` declares it.
+unsafe fn sym<T: Copy>(lib: &Library, name: &[u8]) -> Result<T, String> {
+    // SAFETY: the caller gives the symbol's type.
+    unsafe { lib.get::<T>(name) }
+        .map(|symbol| *symbol)
+        .map_err(|e| format!("libvosk: {e}"))
 }
 
-/// `cache/name`, downloaded and unzipped from `url` if missing.
+/// `cache/name`, downloaded and unzipped from `url` if missing. It appears
+/// whole or not at all: an interrupted unzip is redone on the next run.
 fn fetched(cache: &Path, name: &str, url: &str) -> Result<PathBuf, String> {
     let dir = cache.join(name);
     if dir.exists() {
         return Ok(dir);
     }
-    std::fs::create_dir_all(cache).map_err(|e| format!("{}: {e}", cache.display()))?;
+    std::fs::create_dir_all(cache).map_err(sys::at(cache))?;
     let zip = cache.join(format!("{name}.zip"));
     eprintln!("downloading {url}");
-    let run = |cmd: &mut Command| match cmd.status() {
-        Ok(status) if status.success() => Ok(()),
-        _ => Err(format!("failed: {cmd:?}")),
-    };
-    run(Command::new("curl")
-        .args(["-fsSL", "-o"])
-        .arg(&zip)
-        .arg(url))?;
-    run(Command::new("unzip")
-        .arg("-qo")
-        .arg(&zip)
-        .arg("-d")
-        .arg(cache))?;
+    sys::run(
+        Command::new("curl")
+            .args(["-fsSL", "-o"])
+            .arg(&zip)
+            .arg(url),
+    )?;
+    let unzipped = cache.join(format!("{name}.unzipped"));
+    let _ = std::fs::remove_dir_all(&unzipped);
+    sys::run(
+        Command::new("unzip")
+            .arg("-qo")
+            .arg(&zip)
+            .arg("-d")
+            .arg(&unzipped),
+    )?;
+    std::fs::rename(unzipped.join(name), &dir).map_err(sys::at(&dir))?;
+    let _ = std::fs::remove_dir_all(&unzipped);
     let _ = std::fs::remove_file(&zip);
     Ok(dir)
 }

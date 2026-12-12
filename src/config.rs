@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::sys;
+
 /// Written on first run, and documents the format.
 const DEFAULT: &str = include_str!("config.toml");
 
@@ -30,26 +32,17 @@ pub struct Command {
 impl Config {
     /// `$XDG_CONFIG_HOME/voicy/config.toml`, or `~/.config/voicy/config.toml`.
     pub fn default_path() -> PathBuf {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map_or_else(
-                || PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"),
-                PathBuf::from,
-            )
-            .join("voicy/config.toml")
+        sys::xdg_dir("XDG_CONFIG_HOME", ".config").join("voicy/config.toml")
     }
 
     /// Reads the config, writing the default one first if there is none.
     pub fn load(path: &Path) -> Result<Self, String> {
-        let error = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
         if !path.exists() {
-            if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir).map_err(|e| error(&e))?;
-            }
-            std::fs::write(path, DEFAULT).map_err(|e| error(&e))?;
+            sys::write(path, DEFAULT)?;
             eprintln!("wrote the default config to {}", path.display());
         }
-        let text = std::fs::read_to_string(path).map_err(|e| error(&e))?;
-        Self::parse(&text).map_err(|e| error(&e))
+        let text = std::fs::read_to_string(path).map_err(sys::at(path))?;
+        Self::parse(&text).map_err(sys::at(path))
     }
 
     fn parse(text: &str) -> Result<Self, String> {

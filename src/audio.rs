@@ -10,6 +10,14 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
 use crate::segmenter::{FRAME, Frame, SAMPLE_RATE};
 
+/// The only WAV format read and written: 16 kHz mono 16-bit.
+const WAV: hound::WavSpec = hound::WavSpec {
+    channels: 1,
+    sample_rate: SAMPLE_RATE,
+    bits_per_sample: 16,
+    sample_format: hound::SampleFormat::Int,
+};
+
 /// Opens the default microphone. Returns the stream, which must be kept alive,
 /// the device's name, and its frames, which stop once `stop` is set.
 pub fn microphone(
@@ -64,9 +72,11 @@ pub fn microphone(
 /// speech starts and ends as a segment. 16 kHz mono 16-bit only.
 pub fn file(path: &str) -> Result<impl Iterator<Item = Frame> + use<>, String> {
     let mut reader = hound::WavReader::open(path).map_err(|e| format!("{path}: {e}"))?;
-    let spec = reader.spec();
-    if spec.sample_rate != SAMPLE_RATE || spec.channels != 1 || spec.bits_per_sample != 16 {
-        return Err(format!("{path}: need 16 kHz mono 16-bit, got {spec:?}"));
+    if reader.spec() != WAV {
+        return Err(format!(
+            "{path}: need 16 kHz mono 16-bit, got {:?}",
+            reader.spec()
+        ));
     }
     let silence = vec![0; SAMPLE_RATE as usize];
     let mut samples = silence.clone();
@@ -85,19 +95,13 @@ pub fn save(dir: &str, samples: &[i16]) -> Result<String, String> {
         .unwrap_or_default()
         .as_millis();
     let path = Path::new(dir).join(format!("{millis}.wav"));
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate: SAMPLE_RATE,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
     let write = || -> Result<(), hound::Error> {
-        let mut writer = hound::WavWriter::create(&path, spec)?;
+        let mut writer = hound::WavWriter::create(&path, WAV)?;
         for &sample in samples {
             writer.write_sample(sample)?;
         }
         writer.finalize()
     };
-    write().map_err(|e| format!("{}: {e}", path.display()))?;
+    write().map_err(crate::sys::at(&path))?;
     Ok(path.display().to_string())
 }

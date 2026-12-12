@@ -5,6 +5,7 @@ mod config;
 mod segmenter;
 mod setup;
 mod switch;
+mod sys;
 mod tray;
 mod vosk;
 
@@ -40,13 +41,26 @@ FILE.wav ...     run 16 kHz mono WAVs through the same pipeline; only prints
 setup            copy voicy to ~/.local/bin, and run it with each desktop
                  session (systemd user service); --remove undoes it";
 
+/// What the command line asks for.
+enum Mode {
+    Help,
+    Version,
+    Setup(setup::Options),
+    /// `--switch NAME`.
+    Switch {
+        config: PathBuf,
+        name: String,
+    },
+    /// The microphone, or the files.
+    Listen(Args),
+}
+
 struct Args {
     config: PathBuf,
     files: Vec<String>,
     save: Option<String>,
     tray: bool,
     switch: bool,
-    switch_once: Option<String>,
     filter: Filter,
 }
 
@@ -80,14 +94,22 @@ impl Filter {
     }
 }
 
-fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
+fn parse_args(args: impl Iterator<Item = String>) -> Result<Mode, String> {
+    let mut args = args.peekable();
+    if args.next_if(|arg| arg == "setup").is_some() {
+        let args: Vec<String> = args.collect();
+        if args.iter().any(|arg| arg == "-h" || arg == "--help") {
+            return Ok(Mode::Help);
+        }
+        return setup::Options::parse(args.into_iter()).map(Mode::Setup);
+    }
+    let mut switch_once = None;
     let mut parsed = Args {
         config: Config::default_path(),
         files: vec![],
         save: None,
         tray: true,
         switch: true,
-        switch_once: None,
         filter: Filter {
             enabled: true,
             min_speech: Duration::from_millis(200),
@@ -96,21 +118,23 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         },
     };
     while let Some(arg) = args.next() {
-        let mut value = |name: &str| args.next().ok_or(format!("{name} needs a value"));
-        let mut seconds = |name: &str| {
-            value(name)?
+        let mut value = || args.next().ok_or(format!("{arg} needs a value"));
+        let mut seconds = || {
+            value()?
                 .parse()
                 .ok()
                 .and_then(|s| Duration::try_from_secs_f64(s).ok())
-                .ok_or(format!("{name}: not a number of seconds"))
+                .ok_or(format!("{arg}: not a number of seconds"))
         };
         match arg.as_str() {
-            "--config" => parsed.config = value("--config")?.into(),
-            "--switch" => parsed.switch_once = Some(value("--switch")?),
-            "--save" => parsed.save = Some(value("--save")?),
-            "--min-speech" => parsed.filter.min_speech = seconds("--min-speech")?,
-            "--max-speech" => parsed.filter.max_speech = seconds("--max-speech")?,
-            "--min-gap" => parsed.filter.min_gap = seconds("--min-gap")?,
+            "-h" | "--help" => return Ok(Mode::Help),
+            "-V" | "--version" => return Ok(Mode::Version),
+            "--config" => parsed.config = value()?.into(),
+            "--switch" => switch_once = Some(value()?),
+            "--save" => parsed.save = Some(value()?),
+            "--min-speech" => parsed.filter.min_speech = seconds()?,
+            "--max-speech" => parsed.filter.max_speech = seconds()?,
+            "--min-gap" => parsed.filter.min_gap = seconds()?,
             "--no-filter" => parsed.filter.enabled = false,
             "--no-switch" => parsed.switch = false,
             "--no-tray" => parsed.tray = false,
@@ -120,45 +144,33 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             _ => parsed.files.push(arg),
         }
     }
-    Ok(parsed)
+    Ok(match switch_once {
+        Some(name) => Mode::Switch {
+            config: parsed.config,
+            name,
+        },
+        None => Mode::Listen(parsed),
+    })
 }
 
 fn main() {
-    let asked = |flags: [&str; 2]| std::env::args().skip(1).any(|arg| flags.contains(&&*arg));
-    if asked(["-h", "--help"]) {
-        println!("{USAGE}");
-        return;
-    }
-    if asked(["-V", "--version"]) {
-        println!("voicy {}", env!("CARGO_PKG_VERSION"));
-        return;
-    }
-    let mut command_line = std::env::args().skip(1).peekable();
-    if command_line.next_if(|arg| arg == "setup").is_some() {
-        let (mut remove, mut yes) = (false, false);
-        for arg in command_line {
-            match arg.as_str() {
-                "--remove" => remove = true,
-                "--yes" => yes = true,
-                _ => {
-                    eprintln!("usage: voicy setup [--remove] [--yes]");
-                    std::process::exit(2);
-                }
-            }
-        }
-        if let Err(message) = setup::run(remove, yes) {
-            eprintln!("voicy setup: {message}");
-            std::process::exit(1);
-        }
-        return;
-    }
-    let args = parse_args(command_line).unwrap_or_else(|message| {
+    let mode = parse_args(std::env::args().skip(1)).unwrap_or_else(|message| {
         eprintln!("{message}");
         std::process::exit(2);
     });
-    let result = match &args.switch_once {
-        Some(name) => switch_once(&args.config, name),
-        None => run(&args),
+    let result = match mode {
+        Mode::Help => {
+            println!("{USAGE}");
+            Ok(())
+        }
+        Mode::Version => {
+            println!("voicy {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        Mode::Setup(options) => setup::run(&options).map_err(|e| format!("setup: {e}")),
+        Mode::Switch { config, name } => switch_once(&config, &name),
+        Mode::Listen(args) if args.files.is_empty() => run_live(&args),
+        Mode::Listen(args) => listen(&args, None, None),
     };
     if let Err(message) = result {
         eprintln!("voicy: {message}");
@@ -186,10 +198,10 @@ type Frames = (
     Box<dyn Iterator<Item = (usize, Frame)>>,
 );
 
-/// The files' frames, or the microphone's when there is no file.
-fn frames(files: &[String], stop: Arc<AtomicBool>) -> Result<Frames, String> {
-    if files.is_empty() {
-        let (stream, name, frames) = audio::microphone(stop)?;
+/// The microphone's frames, until `interrupt` is set, or else the files'.
+fn frames(files: &[String], interrupt: Option<&Arc<AtomicBool>>) -> Result<Frames, String> {
+    if let Some(stop) = interrupt {
+        let (stream, name, frames) = audio::microphone(Arc::clone(stop))?;
         eprintln!("listening on {name}");
         return Ok((Some(stream), Box::new(frames.map(|frame| (0, frame)))));
     }
@@ -212,11 +224,26 @@ struct Stats {
     deciding: Duration,
 }
 
-fn run(args: &Args) -> Result<(), String> {
-    if args.files.is_empty() {
-        run_live(args)
-    } else {
-        listen(args, None, &Arc::new(AtomicBool::new(false)))
+impl Stats {
+    /// The session's summary; `live` is when listening started, and the CPU
+    /// time used then, on the microphone.
+    fn report(&self, live: Option<(Instant, Duration)>) -> String {
+        let usage = live.map_or_else(String::new, |(listening, cpu_at_start)| {
+            let wall = listening.elapsed().as_secs_f32();
+            let cpu = cpu_time().saturating_sub(cpu_at_start).as_secs_f32();
+            format!(
+                "{wall:.0}s listened, CPU {cpu:.1}s = {:.1}% of one core | ",
+                100.0 * cpu / wall
+            )
+        });
+        format!(
+            "{usage}{} segments, {} decisions ({} ms avg), {} actions | peak RAM {} MB",
+            self.segments,
+            self.decisions,
+            (self.deciding / self.decisions.max(1)).as_millis(),
+            self.actions,
+            peak_memory_kb() / 1024
+        )
     }
 }
 
@@ -251,36 +278,45 @@ fn run_live(args: &Args) -> Result<(), String> {
 
     let mut request = Request::Listen;
     loop {
-        if matches!(request, Request::Listen) {
-            interrupt.store(false, Ordering::Relaxed);
-            show(true);
-            let listened = listen(args, switcher.as_ref(), &interrupt);
-            release_memory();
-            show(false);
-            match (listened, &tray) {
-                (Err(message), Some(_)) => eprintln!("voicy: {message}"),
-                (listened, None) => return listened,
-                (Ok(()), Some(_)) => {}
+        match request {
+            Request::Quit => return Ok(()),
+            Request::Stop => {}
+            Request::Listen => {
+                interrupt.store(false, Ordering::Relaxed);
+                // A Stop or Quit sent since the last look set `interrupt`
+                // before the store above: look again, not to lose it.
+                if let Some(next) = received.try_iter().last() {
+                    request = next;
+                    continue;
+                }
+                show(true);
+                let listened = listen(args, switcher.as_ref(), Some(&interrupt));
+                release_memory();
+                show(false);
+                if tray.is_none() {
+                    return listened;
+                }
+                if let Err(message) = listened {
+                    eprintln!("voicy: {message}");
+                }
+                eprintln!("stopped");
             }
-            eprintln!("stopped");
         }
         // The last request counts: Listen clicked twice, then Stop, is Stop.
-        request = match received.try_iter().last() {
-            Some(request) => request,
-            None => received.recv().unwrap_or(Request::Quit),
-        };
-        if matches!(request, Request::Quit) {
-            return Ok(());
-        }
+        request = received
+            .try_iter()
+            .last()
+            .or_else(|| received.recv().ok())
+            .unwrap_or(Request::Quit);
     }
 }
 
 /// One listening session, on the microphone until `interrupt` is set, or on
-/// the files: loads the config and Vosk, and frees them when done.
+/// the files without one: loads the config and Vosk, and frees them when done.
 fn listen(
     args: &Args,
     switcher: Option<&switch::Switcher>,
-    interrupt: &Arc<AtomicBool>,
+    interrupt: Option<&Arc<AtomicBool>>,
 ) -> Result<(), String> {
     let config = Config::load(&args.config)?;
     let started = Instant::now();
@@ -294,8 +330,8 @@ fn listen(
         started.elapsed().as_secs_f32(),
         vosk.phrase_count()
     );
-    let live = args.files.is_empty();
-    let (_stream, frames) = frames(&args.files, Arc::clone(interrupt))?;
+    let live = interrupt.is_some();
+    let (_stream, frames) = frames(&args.files, interrupt)?;
 
     let (listening, cpu_at_start) = (Instant::now(), cpu_time());
     let mut segmenter = Segmenter::new();
@@ -325,13 +361,14 @@ fn listen(
         }
         let deciding = Instant::now();
         let decision = vosk.decide(&segment.samples);
+        let deciding = deciding.elapsed();
         stats.decisions += 1;
-        stats.deciding += deciding.elapsed();
+        stats.deciding += deciding;
         let detail = format!(
             "heard \"{}\", conf {:.2}, {} ms",
             decision.heard,
             decision.confidence,
-            deciding.elapsed().as_millis()
+            deciding.as_millis()
         );
         let Some(command) = decision.command.map(|i| &config.commands[i]) else {
             println!("{head}  -> no action ({detail})");
@@ -353,23 +390,9 @@ fn listen(
         }
     }
 
-    let usage = if live {
-        let wall = listening.elapsed().as_secs_f32();
-        let cpu = cpu_time().saturating_sub(cpu_at_start).as_secs_f32();
-        format!(
-            "{wall:.0}s listened, CPU {cpu:.1}s = {:.1}% of one core | ",
-            100.0 * cpu / wall
-        )
-    } else {
-        String::new()
-    };
     eprintln!(
-        "{usage}{} segments, {} decisions ({} ms avg), {} actions | peak RAM {} MB",
-        stats.segments,
-        stats.decisions,
-        (stats.deciding / stats.decisions.max(1)).as_millis(),
-        stats.actions,
-        memory_kb("VmHWM") / 1024
+        "{}",
+        stats.report(live.then_some((listening, cpu_at_start)))
     );
     Ok(())
 }
@@ -402,12 +425,12 @@ fn release_memory() {
     }
 }
 
-/// This process's memory, from /proc: `VmRSS` now, `VmHWM` at its peak.
-fn memory_kb(field: &str) -> u64 {
+/// This process's peak memory, `VmHWM` in /proc.
+fn peak_memory_kb() -> u64 {
     std::fs::read_to_string("/proc/self/status")
         .unwrap_or_default()
         .lines()
-        .find_map(|line| line.strip_prefix(field)?.strip_prefix(':'))
+        .find_map(|line| line.strip_prefix("VmHWM:"))
         .and_then(|value| value.trim().trim_end_matches("kB").trim().parse().ok())
         .unwrap_or(0)
 }
@@ -416,8 +439,15 @@ fn memory_kb(field: &str) -> u64 {
 mod tests {
     use super::*;
 
-    fn args(line: &str) -> Result<Args, String> {
+    fn mode(line: &str) -> Result<Mode, String> {
         parse_args(line.split_whitespace().map(String::from))
+    }
+
+    fn args(line: &str) -> Result<Args, String> {
+        match mode(line)? {
+            Mode::Listen(args) => Ok(args),
+            _ => Err("not a listening command line".into()),
+        }
     }
 
     fn segment(speech_ms: u64, gap_ms: Option<u64>) -> Segment {
@@ -432,7 +462,6 @@ mod tests {
     fn defaults() {
         let a = args("").unwrap();
         assert!(a.files.is_empty() && a.save.is_none() && a.switch && a.filter.enabled);
-        assert!(a.switch_once.is_none());
         assert!(a.config.ends_with("voicy/config.toml"));
         assert_eq!(a.filter.max_speech, Duration::from_secs(2));
     }
@@ -447,10 +476,20 @@ mod tests {
         assert_eq!(a.filter.max_speech, Duration::from_millis(1500));
         assert!(!a.filter.enabled);
         assert_eq!(a.files, ["a.wav"]);
-        assert_eq!(
-            args("--switch code").unwrap().switch_once.as_deref(),
-            Some("code")
-        );
+    }
+
+    #[test]
+    fn modes() {
+        assert!(matches!(mode("--no-tray -h"), Ok(Mode::Help)));
+        assert!(matches!(mode("--version"), Ok(Mode::Version)));
+        assert!(matches!(mode("setup --yes"), Ok(Mode::Setup(_))));
+        assert!(mode("setup --loud").is_err());
+        assert!(matches!(mode("setup --help"), Ok(Mode::Help)));
+        assert!(matches!(
+            mode("--switch code --config c.toml"),
+            Ok(Mode::Switch { config, name }) if name == "code" && config == Path::new("c.toml")
+        ));
+        assert!(matches!(mode("a.wav setup"), Ok(Mode::Listen(_))));
     }
 
     #[test]

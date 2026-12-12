@@ -7,6 +7,8 @@ use std::io::{BufRead as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::sys;
+
 const SERVICE: &str = "voicy.service";
 
 /// The unit; `{bin}` is the binary's path.
@@ -36,16 +38,40 @@ struct Paths {
 
 fn paths() -> Result<Paths, String> {
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME isn't set")?);
-    let config =
-        std::env::var_os("XDG_CONFIG_HOME").map_or_else(|| home.join(".config"), PathBuf::from);
     Ok(Paths {
         bin: home.join(".local/bin/voicy"),
-        unit: config.join("systemd/user").join(SERVICE),
+        unit: sys::xdg_dir("XDG_CONFIG_HOME", ".config")
+            .join("systemd/user")
+            .join(SERVICE),
     })
 }
 
-/// Installs the service, or removes it, once confirmed (or with `yes`).
-pub fn run(remove: bool, yes: bool) -> Result<(), String> {
+/// `voicy setup [--remove] [--yes]`.
+#[derive(Debug, Default, PartialEq)]
+pub struct Options {
+    /// Uninstall instead.
+    remove: bool,
+    /// Don't ask for confirmation.
+    yes: bool,
+}
+
+impl Options {
+    /// From the arguments after `setup`.
+    pub fn parse(args: impl Iterator<Item = String>) -> Result<Self, String> {
+        let mut options = Self::default();
+        for arg in args {
+            match arg.as_str() {
+                "--remove" => options.remove = true,
+                "--yes" => options.yes = true,
+                _ => return Err("usage: voicy setup [--remove] [--yes]".into()),
+            }
+        }
+        Ok(options)
+    }
+}
+
+/// Installs the service, or removes it, once confirmed (or with `--yes`).
+pub fn run(&Options { remove, yes }: &Options) -> Result<(), String> {
     let paths = paths()?;
     if remove && !paths.unit.exists() {
         println!(
@@ -85,7 +111,7 @@ pub fn run(remove: bool, yes: bool) -> Result<(), String> {
 
     if remove {
         systemctl(&["disable", "--now", SERVICE])?;
-        std::fs::remove_file(&paths.unit).map_err(|e| format!("{}: {e}", paths.unit.display()))?;
+        std::fs::remove_file(&paths.unit).map_err(sys::at(&paths.unit))?;
         systemctl(&["daemon-reload"])?;
         println!(
             "Removed. Delete {} too if you want it gone.",
@@ -96,7 +122,7 @@ pub fn run(remove: bool, yes: bool) -> Result<(), String> {
     if copy {
         install(&current, &paths.bin)?;
     }
-    write(&paths.unit, &unit(&paths.bin))?;
+    sys::write(&paths.unit, &unit(&paths.bin))?;
     systemctl(&["daemon-reload"])?;
     systemctl(&["enable", SERVICE])?;
     systemctl(&["restart", SERVICE])?;
@@ -129,34 +155,16 @@ fn same_file(a: &Path, b: &Path) -> bool {
 /// Copies the binary into place, through a temporary file: the old one may
 /// be running.
 fn install(from: &Path, to: &Path) -> Result<(), String> {
-    let error = |e: std::io::Error| format!("{}: {e}", to.display());
     if let Some(dir) = to.parent() {
-        std::fs::create_dir_all(dir).map_err(error)?;
+        std::fs::create_dir_all(dir).map_err(sys::at(to))?;
     }
     let temp = to.with_extension("new");
-    std::fs::copy(from, &temp).map_err(error)?;
-    std::fs::rename(&temp, to).map_err(error)
-}
-
-fn write(path: &Path, text: &str) -> Result<(), String> {
-    let error = |e: std::io::Error| format!("{}: {e}", path.display());
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(error)?;
-    }
-    std::fs::write(path, text).map_err(error)
+    std::fs::copy(from, &temp).map_err(sys::at(to))?;
+    std::fs::rename(&temp, to).map_err(sys::at(to))
 }
 
 fn systemctl(args: &[&str]) -> Result<(), String> {
-    let status = Command::new("systemctl")
-        .arg("--user")
-        .args(args)
-        .status()
-        .map_err(|e| format!("systemctl: {e}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("systemctl --user {} failed", args.join(" ")))
-    }
+    sys::run(Command::new("systemctl").arg("--user").args(args))
 }
 
 #[cfg(test)]
@@ -169,6 +177,20 @@ mod tests {
         assert!(unit.contains("\nExecStart=/home/me/.local/bin/voicy\n"));
         assert!(unit.contains("\nWantedBy=graphical-session.target\n"));
         assert!(unit.contains("\nPartOf=graphical-session.target\n"));
+    }
+
+    #[test]
+    fn options() {
+        let parse = |line: &str| Options::parse(line.split_whitespace().map(String::from));
+        assert_eq!(parse(""), Ok(Options::default()));
+        assert_eq!(
+            parse("--yes --remove"),
+            Ok(Options {
+                remove: true,
+                yes: true
+            })
+        );
+        assert!(parse("--force").is_err());
     }
 
     #[test]

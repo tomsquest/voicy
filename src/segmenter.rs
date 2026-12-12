@@ -43,8 +43,6 @@ struct Current {
     samples: Vec<i16>,
     start: u32,
     last_speech: u32,
-    frames: u32,
-    silent_frames: u32,
 }
 
 impl Segmenter {
@@ -72,22 +70,17 @@ impl Segmenter {
                     samples: self.preroll.drain(..).flatten().collect(),
                     start: now,
                     last_speech: now,
-                    frames: 1,
-                    silent_frames: 0,
                 });
             }
             return None;
         };
 
         current.samples.extend_from_slice(frame);
-        current.frames += 1;
         if speech_prob >= END {
-            current.silent_frames = 0;
             current.last_speech = now;
-        } else {
-            current.silent_frames += 1;
         }
-        if current.silent_frames < END_SILENCE_FRAMES && current.frames < MAX_FRAMES {
+        let (silent_frames, frames) = (now - current.last_speech, now + 1 - current.start);
+        if silent_frames < END_SILENCE_FRAMES && frames < MAX_FRAMES {
             return None;
         }
 

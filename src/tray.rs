@@ -8,13 +8,15 @@
 //! does, so that the binary keeps a single D-Bus library.
 
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 
 use ksni::blocking::TrayMethods as _;
 use ksni::menu::{MenuItem, StandardItem};
+
+use crate::sys;
 
 /// What the tray asks of the main loop.
 pub enum Request {
@@ -30,8 +32,14 @@ pub struct Tray {
     /// Ends the listening loop at once, for Stop and Quit.
     interrupt: Arc<AtomicBool>,
     config: PathBuf,
-    /// The icon theme directory, and the listening and stopped icons' names.
-    icons: (PathBuf, [String; 2]),
+    icons: Icons,
+}
+
+/// Where the tray host finds the icons, and their names.
+struct Icons {
+    theme: PathBuf,
+    listening: String,
+    stopped: String,
 }
 
 pub type Handle = ksni::blocking::Handle<Tray>;
@@ -45,19 +53,19 @@ const ICONS: [(&str, &str); 2] = [
 /// Writes the icons into `$XDG_RUNTIME_DIR/voicy/icons`, an icon theme
 /// directory, and returns it with their names. A name ends with a hash of the
 /// icon, so that the tray host can't show a cached older drawing.
-fn write_icons() -> Result<(PathBuf, [String; 2]), String> {
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR isn't set")?;
-    let theme = PathBuf::from(runtime).join("voicy/icons");
+fn write_icons() -> Result<Icons, String> {
+    let theme = sys::runtime_dir()?.join("icons");
     let dir = theme.join("hicolor/scalable/status");
     let _ = std::fs::remove_dir_all(&dir); // older drawings
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let mut names = [String::new(), String::new()];
-    for ((name, svg), named) in ICONS.iter().zip(&mut names) {
-        *named = format!("{name}-{:08x}", fnv1a(svg));
-        let path = dir.join(format!("{named}.svg"));
-        std::fs::write(&path, svg).map_err(|e| format!("{}: {e}", path.display()))?;
+    let [listening, stopped] = ICONS.map(|(name, svg)| format!("{name}-{:08x}", fnv1a(svg)));
+    for (name, (_, svg)) in [&listening, &stopped].into_iter().zip(ICONS) {
+        sys::write(&dir.join(format!("{name}.svg")), svg)?;
     }
-    Ok((theme, names))
+    Ok(Icons {
+        theme,
+        listening,
+        stopped,
+    })
 }
 
 /// FNV-1a, 32 bits: stable across builds, unlike std's hasher.
@@ -101,13 +109,8 @@ impl Tray {
     }
 
     fn open_config(&self) {
-        let opened = Command::new("xdg-open")
-            .arg(&self.config)
-            .stdin(Stdio::null())
-            .spawn()
-            .map(|mut child| std::thread::spawn(move || child.wait()));
-        if let Err(e) = opened {
-            eprintln!("opening {}: {e}", self.config.display());
+        if let Err(message) = sys::spawn(Command::new("xdg-open").arg(&self.config)) {
+            eprintln!("opening the config: {message}");
         }
     }
 }
@@ -122,11 +125,16 @@ impl ksni::Tray for Tray {
     }
 
     fn icon_theme_path(&self) -> String {
-        self.icons.0.to_string_lossy().into_owned()
+        self.icons.theme.to_string_lossy().into_owned()
     }
 
     fn icon_name(&self) -> String {
-        self.icons.1[usize::from(!self.listening)].clone()
+        let icons = &self.icons;
+        if self.listening {
+            icons.listening.clone()
+        } else {
+            icons.stopped.clone()
+        }
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {

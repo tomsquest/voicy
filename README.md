@@ -15,8 +15,8 @@ microphone (cpal) -> earshot VAD -> segments -> filter -> Vosk, the config's phr
   into `~/.cache/voicy` on first run (curl and unzip).
 - **Switching**: over D-Bus (zbus), voicy loads a one-shot KWin script that
   raises the app's most recent window, or cycles its windows when one is
-  already active. With no window, the script calls voicy back, and voicy
-  launches the app from its desktop file.
+  already active. With no window, the script calls voicy back, and voicy has
+  Plasma launch the app (`kstart --application`), in a scope of its own.
 
 Live, it uses about 0.2% of one core and 140 MB of RAM.
 
