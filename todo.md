@@ -24,7 +24,7 @@ Working list; delete this file once done.
 - [ ] CI: fmt, clippy, tests on every push
 - [ ] Release workflow: push a tag, get the Linux binary on GitHub releases
 - [ ] Profile CPU and memory over a long run (leaks?). Known: ~2.5 MB more after each Stop/Listen (libvosk reloading the model?)
-- [ ] Try the tray: left click, menu, Open config
+- [x] Try the tray: left click, menu, Open config
 
 ## Later
 

@@ -27,13 +27,17 @@ start reads the config again.
 
 ## Install
 
-Download the binary, then:
+Download `voicy-x86_64-linux` from the
+[releases](https://github.com/tomsquest/voicy/releases), then:
 
 ```bash
-./voicy setup            # copies it to ~/.local/bin, runs it with each desktop session
-voicy setup --remove     # undo
-journalctl --user -u voicy -f
+chmod +x voicy-x86_64-linux
+./voicy-x86_64-linux setup     # copies it to ~/.local/bin/voicy, runs it with each desktop session
+voicy setup --remove           # undo
+journalctl --user -u voicy -f  # logs
 ```
+
+Needs KDE Plasma 6 on Linux x86_64 (glibc 2.35 or later).
 
 The first run downloads libvosk and the French model (about 50 MB) into
 `~/.cache/voicy`, and writes the default config.
@@ -67,3 +71,7 @@ cargo fmt
 cargo clippy --all-targets    # pedantic lints, set in Cargo.toml
 cargo test                    # includes tests/recordings: real commands, end to end
 ```
+
+CI runs the three on each push. To release, set the version in Cargo.toml,
+then push a matching tag (`git tag v1.0.0 && git push origin v1.0.0`): the
+Release workflow checks, builds and publishes the binary.

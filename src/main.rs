@@ -23,6 +23,7 @@ usage: voicy [--config FILE] [--no-tray] [--no-switch] [--save DIR] [--min-speec
              [--min-gap S] [--no-filter] [FILE.wav ...]
        voicy [--config FILE] --switch NAME
        voicy setup [--remove] [--yes]
+       voicy --version
 
 Listens to the microphone, and switches to the app each command asks for, on
 KDE Plasma 6: say the prefix, then a name, e.g. \"go firefox\". The commands are
@@ -104,7 +105,6 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
                 .ok_or(format!("{name}: not a number of seconds"))
         };
         match arg.as_str() {
-            "-h" | "--help" => return Err(USAGE.into()),
             "--config" => parsed.config = value("--config")?.into(),
             "--switch" => parsed.switch_once = Some(value("--switch")?),
             "--save" => parsed.save = Some(value("--save")?),
@@ -124,6 +124,15 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
 }
 
 fn main() {
+    let asked = |flags: [&str; 2]| std::env::args().skip(1).any(|arg| flags.contains(&&*arg));
+    if asked(["-h", "--help"]) {
+        println!("{USAGE}");
+        return;
+    }
+    if asked(["-V", "--version"]) {
+        println!("voicy {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let mut command_line = std::env::args().skip(1).peekable();
     if command_line.next_if(|arg| arg == "setup").is_some() {
         let (mut remove, mut yes) = (false, false);
