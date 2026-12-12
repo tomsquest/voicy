@@ -3,6 +3,7 @@
 mod audio;
 mod config;
 mod segmenter;
+mod setup;
 mod switch;
 mod tray;
 mod vosk;
@@ -21,6 +22,7 @@ const USAGE: &str = "\
 usage: voicy [--config FILE] [--no-tray] [--no-switch] [--save DIR] [--min-speech S] [--max-speech S]
              [--min-gap S] [--no-filter] [FILE.wav ...]
        voicy [--config FILE] --switch NAME
+       voicy setup [--remove] [--yes]
 
 Listens to the microphone, and switches to the app each command asks for, on
 KDE Plasma 6: say the prefix, then a name, e.g. \"go firefox\". The commands are
@@ -33,7 +35,9 @@ in ~/.config/voicy/config.toml, written on first run.
                  which segments are decoded: commands are short, after silence
 FILE.wav ...     run 16 kHz mono WAVs through the same pipeline; only prints
 --switch NAME    switch once, as if the prefix then NAME had been said, and
-                 exit; NAME may also be a desktop file id";
+                 exit; NAME may also be a desktop file id
+setup            copy voicy to ~/.local/bin, and run it with each desktop
+                 session (systemd user service); --remove undoes it";
 
 struct Args {
     config: PathBuf,
@@ -120,7 +124,26 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
 }
 
 fn main() {
-    let args = parse_args(std::env::args().skip(1)).unwrap_or_else(|message| {
+    let mut command_line = std::env::args().skip(1).peekable();
+    if command_line.next_if(|arg| arg == "setup").is_some() {
+        let (mut remove, mut yes) = (false, false);
+        for arg in command_line {
+            match arg.as_str() {
+                "--remove" => remove = true,
+                "--yes" => yes = true,
+                _ => {
+                    eprintln!("usage: voicy setup [--remove] [--yes]");
+                    std::process::exit(2);
+                }
+            }
+        }
+        if let Err(message) = setup::run(remove, yes) {
+            eprintln!("voicy setup: {message}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    let args = parse_args(command_line).unwrap_or_else(|message| {
         eprintln!("{message}");
         std::process::exit(2);
     });

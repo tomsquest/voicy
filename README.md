@@ -25,6 +25,19 @@ click starts or stops listening; the menu has Listen/Stop, Open config and
 Quit. Stopping frees the microphone and the model: about 25 MB remain. Each
 start reads the config again.
 
+## Install
+
+Download the binary, then:
+
+```bash
+./voicy setup            # copies it to ~/.local/bin, runs it with each desktop session
+voicy setup --remove     # undo
+journalctl --user -u voicy -f
+```
+
+The first run downloads libvosk and the French model (about 50 MB) into
+`~/.cache/voicy`, and writes the default config.
+
 ## Run
 
 ```bash
