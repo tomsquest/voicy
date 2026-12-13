@@ -2,6 +2,7 @@
 
 mod audio;
 mod config;
+mod feedback;
 mod segmenter;
 mod setup;
 mod switch;
@@ -16,12 +17,13 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use config::Config;
+use feedback::Feedback;
 use segmenter::{Frame, Segment, Segmenter};
 use tray::Request;
+use zbus::Connection;
 
 const USAGE: &str = "\
-usage: voicy [--config FILE] [--no-tray] [--no-switch] [--save DIR] [--min-speech S] [--max-speech S]
-             [--min-gap S] [--no-filter] [FILE.wav ...]
+usage: voicy [--config FILE] [--no-tray] [--no-switch] [--save DIR] [--no-filter] [FILE.wav ...]
        voicy [--config FILE] --switch NAME
        voicy setup [--remove] [--yes]
        voicy --version
@@ -33,8 +35,8 @@ in ~/.config/voicy/config.toml, written on first run.
 --no-tray        no tray icon: listen until Ctrl+C
 --no-switch      only print the command heard
 --save DIR       save each speech segment as a WAV in DIR
---min-speech, --max-speech, --min-gap, --no-filter
-                 which segments are decoded: commands are short, after silence
+--no-filter      decode every segment, not only the short ones after silence
+                 that the config's [listen] asks for
 FILE.wav ...     run 16 kHz mono WAVs through the same pipeline; only prints
 --switch NAME    switch once, as if the prefix then NAME had been said, and
                  exit; NAME may also be a desktop file id
@@ -61,37 +63,26 @@ struct Args {
     save: Option<String>,
     tray: bool,
     switch: bool,
-    filter: Filter,
+    /// Whether segments are filtered, as the config's [listen] says.
+    filter: bool,
 }
 
-/// Keeps isolated, short utterances: commands, not conversation.
-struct Filter {
-    enabled: bool,
-    min_speech: Duration,
-    max_speech: Duration,
-    min_gap: Duration,
-}
-
-impl Filter {
-    /// Why this segment is dropped, if it is.
-    fn rejection(&self, segment: &Segment) -> Option<String> {
-        let secs = |d: Duration| d.as_secs_f32();
-        if !self.enabled {
-            return None;
-        }
-        if segment.speech < self.min_speech {
-            return Some(format!("too short (< {}s)", secs(self.min_speech)));
-        }
-        if segment.speech > self.max_speech {
-            return Some(format!("too long (> {}s)", secs(self.max_speech)));
-        }
-        let gap = segment.gap_before.filter(|&gap| gap < self.min_gap)?;
-        Some(format!(
-            "follows other speech ({:.1}s gap < {}s)",
-            secs(gap),
-            secs(self.min_gap)
-        ))
+/// Why this segment is dropped, if it is: only isolated, short utterances are
+/// kept, commands, not conversation.
+fn rejection(listen: &config::Listen, segment: &Segment) -> Option<String> {
+    let secs = |d: Duration| d.as_secs_f32();
+    if segment.speech < listen.min_speech() {
+        return Some(format!("too short (< {}s)", secs(listen.min_speech())));
     }
+    if segment.speech > listen.max_speech() {
+        return Some(format!("too long (> {}s)", secs(listen.max_speech())));
+    }
+    let gap = segment.gap_before.filter(|&gap| gap < listen.min_gap())?;
+    Some(format!(
+        "follows other speech ({:.1}s gap < {}s)",
+        secs(gap),
+        secs(listen.min_gap())
+    ))
 }
 
 fn parse_args(args: impl Iterator<Item = String>) -> Result<Mode, String> {
@@ -110,32 +101,17 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Mode, String> {
         save: None,
         tray: true,
         switch: true,
-        filter: Filter {
-            enabled: true,
-            min_speech: Duration::from_millis(200),
-            max_speech: Duration::from_secs(2),
-            min_gap: Duration::from_millis(500),
-        },
+        filter: true,
     };
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(format!("{arg} needs a value"));
-        let mut seconds = || {
-            value()?
-                .parse()
-                .ok()
-                .and_then(|s| Duration::try_from_secs_f64(s).ok())
-                .ok_or(format!("{arg}: not a number of seconds"))
-        };
         match arg.as_str() {
             "-h" | "--help" => return Ok(Mode::Help),
             "-V" | "--version" => return Ok(Mode::Version),
             "--config" => parsed.config = value()?.into(),
             "--switch" => switch_once = Some(value()?),
             "--save" => parsed.save = Some(value()?),
-            "--min-speech" => parsed.filter.min_speech = seconds()?,
-            "--max-speech" => parsed.filter.max_speech = seconds()?,
-            "--min-gap" => parsed.filter.min_gap = seconds()?,
-            "--no-filter" => parsed.filter.enabled = false,
+            "--no-filter" => parsed.filter = false,
             "--no-switch" => parsed.switch = false,
             "--no-tray" => parsed.tray = false,
             option if option.starts_with('-') => {
@@ -182,28 +158,45 @@ fn main() {
 /// said. NAME may also be any desktop file id.
 fn switch_once(config: &Path, name: &str) -> Result<(), String> {
     let config = Config::load(config)?;
-    let (desktop_id, class) = config.command_named(name).map_or((name, None), |command| {
+    let bus = switch::session_bus()?;
+    let command = config.command_named(name);
+    let (desktop_id, class) = command.map_or((name, None), |command| {
         (command.switch.as_str(), command.class.as_deref())
     });
-    switch::Switcher::connect()?.switch(desktop_id, class)?;
-    // A launch happens when KWin calls back: give it time to.
+    if let Some(i) = command.and_then(|c| config.commands.iter().position(|o| std::ptr::eq(o, c))) {
+        let started = Instant::now();
+        Feedback::new(&config, &bus).done(i);
+        eprintln!("feedback in {} µs", started.elapsed().as_micros());
+    }
+    let started = Instant::now();
+    switch::Switcher::new(bus)?.switch(desktop_id, class)?;
+    eprintln!("switched in {} µs", started.elapsed().as_micros());
+    // A launch happens when KWin calls back, and the beep plays: give them time to.
     std::thread::sleep(Duration::from_millis(500));
     Ok(())
 }
 
 /// Frames, with the index of the file they come from (0 for the microphone),
-/// and the microphone's stream, to keep alive while reading them.
+/// and the microphone's stream, to keep alive while reading them, and its lag.
 type Frames = (
-    Option<cpal::Stream>,
+    Option<(cpal::Stream, Arc<audio::Lag>)>,
     Box<dyn Iterator<Item = (usize, Frame)>>,
 );
 
-/// The microphone's frames, until `interrupt` is set, or else the files'.
-fn frames(files: &[String], interrupt: Option<&Arc<AtomicBool>>) -> Result<Frames, String> {
+/// The microphone's frames, in blocks of `buffer`, until `interrupt` is set,
+/// or else the files'.
+fn frames(
+    files: &[String],
+    interrupt: Option<&Arc<AtomicBool>>,
+    buffer: Duration,
+) -> Result<Frames, String> {
     if let Some(stop) = interrupt {
-        let (stream, name, frames) = audio::microphone(Arc::clone(stop))?;
+        let (stream, name, lag, frames) = audio::microphone(Arc::clone(stop), buffer)?;
         eprintln!("listening on {name}");
-        return Ok((Some(stream), Box::new(frames.map(|frame| (0, frame)))));
+        return Ok((
+            Some((stream, lag)),
+            Box::new(frames.map(|frame| (0, frame))),
+        ));
     }
     let files = files
         .iter()
@@ -270,11 +263,7 @@ fn run_live(args: &Args) -> Result<(), String> {
             tray.update(|tray| tray.listening = listening);
         }
     };
-    let switcher = if args.switch {
-        Some(switch::Switcher::connect()?)
-    } else {
-        None
-    };
+    let bus = switch::session_bus()?;
 
     let mut request = Request::Listen;
     loop {
@@ -290,7 +279,7 @@ fn run_live(args: &Args) -> Result<(), String> {
                     continue;
                 }
                 show(true);
-                let listened = listen(args, switcher.as_ref(), Some(&interrupt));
+                let listened = listen(args, Some(&bus), Some(&interrupt));
                 release_memory();
                 show(false);
                 if tray.is_none() {
@@ -313,12 +302,22 @@ fn run_live(args: &Args) -> Result<(), String> {
 
 /// One listening session, on the microphone until `interrupt` is set, or on
 /// the files without one: loads the config and Vosk, and frees them when done.
+/// With `bus`, it shows what it hears, and switches unless `--no-switch`.
 fn listen(
     args: &Args,
-    switcher: Option<&switch::Switcher>,
+    bus: Option<&Connection>,
     interrupt: Option<&Arc<AtomicBool>>,
 ) -> Result<(), String> {
     let config = Config::load(&args.config)?;
+    let listen = &config.listen;
+    let respond = Respond {
+        config: &config,
+        switcher: match bus {
+            Some(bus) if args.switch => Some(switch::Switcher::new(bus.clone())?),
+            _ => None,
+        },
+        feedback: bus.map(|bus| Feedback::new(&config, bus)),
+    };
     let started = Instant::now();
     let (mut vosk, left_out) = vosk::Vosk::load(config.phrases())?;
     for message in left_out {
@@ -331,10 +330,10 @@ fn listen(
         vosk.phrase_count()
     );
     let live = interrupt.is_some();
-    let (_stream, frames) = frames(&args.files, interrupt)?;
+    let (microphone, frames) = frames(&args.files, interrupt, ms(listen.buffer_ms))?;
 
     let (listening, cpu_at_start) = (Instant::now(), cpu_time());
-    let mut segmenter = Segmenter::new();
+    let mut segmenter = Segmenter::new(listen.end_silence());
     let mut stats = Stats::default();
     for (file, frame) in frames {
         let speech_prob = detector.predict(&frame[..]).as_f32();
@@ -355,39 +354,25 @@ fn listen(
             "{source}  {:4.2}s speech{saved}",
             segment.speech.as_secs_f32()
         );
-        if let Some(reason) = args.filter.rejection(&segment) {
+        if let Some(reason) = rejection(listen, &segment).filter(|_| args.filter) {
             println!("{head}  -> ignored: {reason}");
             continue;
         }
-        let deciding = Instant::now();
-        let decision = vosk.decide(&segment.samples);
-        let deciding = deciding.elapsed();
+        // What each step took, after the end of speech.
+        let mut steps = Steps::default();
+        if let Some((_, lag)) = &microphone {
+            steps.add("mic", lag.get());
+        }
+        steps.add("silence", listen.end_silence());
+        let decision = steps.time("decode", || vosk.decide(&segment.samples));
         stats.decisions += 1;
-        stats.deciding += deciding;
-        let detail = format!(
-            "heard \"{}\", conf {:.2}, {} ms",
-            decision.heard,
-            decision.confidence,
-            deciding.as_millis()
+        stats.deciding += steps.last();
+        let outcome = respond.to(&decision, &mut steps);
+        stats.actions += u32::from(outcome.starts_with("ACTION"));
+        println!(
+            "{head}  -> {outcome} (heard \"{}\", conf {:.2}){steps}",
+            decision.heard, decision.confidence
         );
-        let Some(command) = decision.command.map(|i| &config.commands[i]) else {
-            println!("{head}  -> no action ({detail})");
-            continue;
-        };
-        if decision.confidence < config.min_confidence {
-            println!(
-                "{head}  -> {}?  ignored: low confidence ({detail})",
-                command.name()
-            );
-            continue;
-        }
-        stats.actions += 1;
-        println!("{head}  -> ACTION {}  ({detail})", command.name());
-        if let Some(switcher) = switcher
-            && let Err(message) = switcher.switch(&command.switch, command.class.as_deref())
-        {
-            eprintln!("switching to {}: {message}", command.switch);
-        }
     }
 
     eprintln!(
@@ -395,6 +380,87 @@ fn listen(
         stats.report(live.then_some((listening, cpu_at_start)))
     );
     Ok(())
+}
+
+/// What voicy does with what it heard.
+struct Respond<'a> {
+    config: &'a Config,
+    switcher: Option<switch::Switcher>,
+    feedback: Option<Feedback>,
+}
+
+impl Respond<'_> {
+    /// Shows what was heard, switches if it was a command, and says what it
+    /// did. Adds the time it took to `steps`.
+    fn to(&self, decision: &vosk::Decision, steps: &mut Steps) -> String {
+        let config = self.config;
+        let feedback = |steps: &mut Steps, show: &dyn Fn(&Feedback)| {
+            if let Some(feedback) = &self.feedback {
+                steps.time("feedback", || show(feedback));
+            }
+        };
+        let Some(i) = decision.command else {
+            let first = |text: &str| text.split_whitespace().next().map(str::to_lowercase);
+            if first(&decision.heard).is_some() && first(&decision.heard) == first(&config.prefix) {
+                feedback(steps, &|feedback| feedback.unsure(None));
+            }
+            return "no action".into();
+        };
+        let command = &config.commands[i];
+        if decision.confidence < config.min_confidence {
+            feedback(steps, &|feedback| feedback.unsure(Some(i)));
+            return format!("{}?  ignored: low confidence", command.name());
+        }
+        feedback(steps, &|feedback| feedback.done(i));
+        if let Some(switcher) = &self.switcher {
+            let outcome = steps.time("switch", || {
+                switcher.switch(&command.switch, command.class.as_deref())
+            });
+            if let Err(message) = outcome {
+                eprintln!("switching to {}: {message}", command.switch);
+            }
+        }
+        format!("ACTION {} ", command.name())
+    }
+}
+
+/// What each step of hearing a command took, shown as a sum.
+#[derive(Default)]
+struct Steps(Vec<(&'static str, Duration)>);
+
+impl Steps {
+    fn add(&mut self, name: &'static str, took: Duration) {
+        self.0.push((name, took));
+    }
+
+    /// Runs `step`, and adds what it took.
+    fn time<T>(&mut self, name: &'static str, step: impl FnOnce() -> T) -> T {
+        let started = Instant::now();
+        let result = step();
+        self.add(name, started.elapsed());
+        result
+    }
+
+    fn last(&self) -> Duration {
+        self.0.last().map_or(Duration::ZERO, |&(_, took)| took)
+    }
+}
+
+impl std::fmt::Display for Steps {
+    /// ` | mic 16 + silence 400 + decode 54 = 470 ms`
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+        for (i, (name, took)) in self.0.iter().enumerate() {
+            let sep = if i == 0 { " | " } else { " + " };
+            write!(f, "{sep}{name} {:.0}", ms(*took))?;
+        }
+        let total: Duration = self.0.iter().map(|&(_, took)| took).sum();
+        write!(f, " = {:.0} ms", ms(total))
+    }
+}
+
+fn ms(ms: u32) -> Duration {
+    Duration::from_millis(ms.into())
 }
 
 /// CPU time this process used, from /proc (Linux, 100 clock ticks a second).
@@ -461,20 +527,17 @@ mod tests {
     #[test]
     fn defaults() {
         let a = args("").unwrap();
-        assert!(a.files.is_empty() && a.save.is_none() && a.switch && a.filter.enabled);
+        assert!(a.files.is_empty() && a.save.is_none() && a.switch && a.filter);
         assert!(a.config.ends_with("voicy/config.toml"));
-        assert_eq!(a.filter.max_speech, Duration::from_secs(2));
     }
 
     #[test]
     fn options_and_files() {
-        let a = args("--config c.toml --save segs --max-speech 1.5 --no-filter --no-switch a.wav")
-            .unwrap();
+        let a = args("--config c.toml --save segs --no-filter --no-switch a.wav").unwrap();
         assert_eq!(a.config, PathBuf::from("c.toml"));
         assert!(!a.switch && a.tray && !args("--no-tray").unwrap().tray);
         assert_eq!(a.save.as_deref(), Some("segs"));
-        assert_eq!(a.filter.max_speech, Duration::from_millis(1500));
-        assert!(!a.filter.enabled);
+        assert!(!a.filter);
         assert_eq!(a.files, ["a.wav"]);
     }
 
@@ -494,26 +557,27 @@ mod tests {
 
     #[test]
     fn bad_options_are_refused() {
-        assert!(args("--max-speech").is_err());
-        assert!(args("--max-speech soon").is_err());
-        assert!(args("--min-gap -1").is_err());
+        assert!(args("--max-speech 1").is_err());
         assert!(args("--switch").is_err());
         assert!(args("--loud").is_err());
     }
 
     #[test]
     fn the_filter_keeps_isolated_short_speech() {
-        let filter = args("").unwrap().filter;
-        assert!(filter.rejection(&segment(800, None)).is_none());
-        assert!(filter.rejection(&segment(800, Some(3000))).is_none());
-        assert!(filter.rejection(&segment(100, None)).is_some());
-        assert!(filter.rejection(&segment(2500, None)).is_some());
-        assert!(filter.rejection(&segment(800, Some(300))).is_some());
+        let listen = config::Listen::default();
+        assert!(rejection(&listen, &segment(800, None)).is_none());
+        assert!(rejection(&listen, &segment(800, Some(3000))).is_none());
+        assert!(rejection(&listen, &segment(100, None)).is_some());
+        assert!(rejection(&listen, &segment(2500, None)).is_some());
+        assert!(rejection(&listen, &segment(800, Some(300))).is_some());
     }
 
     #[test]
-    fn no_filter_keeps_everything() {
-        let filter = args("--no-filter").unwrap().filter;
-        assert!(filter.rejection(&segment(10_000, Some(0))).is_none());
+    fn steps_add_up() {
+        let mut steps = Steps::default();
+        steps.add("silence", ms(400));
+        steps.add("decode", ms(54));
+        assert_eq!(steps.to_string(), " | silence 400 + decode 54 = 454 ms");
+        assert_eq!(steps.last(), ms(54));
     }
 }

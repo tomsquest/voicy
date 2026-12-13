@@ -7,6 +7,33 @@ prefix = "go"
 # Word confidence (0 to 1) below which a command is ignored.
 min_confidence = 0.6
 
+# How voicy hears a command. Each line of the log ends with what each step
+# took, after the end of speech: tune these and watch it.
+[listen]
+# The microphone hands the audio over in blocks this long, in ms.
+buffer_ms = 16
+# The silence that ends a command, in ms. Shorter reacts sooner, but may cut
+# "go ... claude" in two, when you pause in it.
+end_silence_ms = 300
+# Only speech this long is decoded, in ms: commands are short...
+min_speech_ms = 200
+max_speech_ms = 2000
+# ...and come after this much silence: commands aren't said mid-sentence.
+min_gap_ms = 500
+
+# Shown on a command, and on one almost heard ("go" then a name unknown, or
+# too unsure).
+[notification]
+enabled = true
+# "kde": Plasma's on-screen display, as for the volume. The only one for now.
+type = "kde"
+
+# A short beep: rising on a command, falling on one almost heard.
+[sound]
+enabled = true
+# From 0 to 1.
+volume = 0.3
+
 # Each command: the names it answers to, and the app it switches to.
 # - say: words of the French model's vocabulary; voicy warns about the others.
 # - switch: the app's desktop file id (its .desktop file name, without

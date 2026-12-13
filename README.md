@@ -9,7 +9,8 @@ microphone (cpal) -> earshot VAD -> segments -> filter -> Vosk, the config's phr
 
 - **earshot**: voice activity detection in pure Rust, 16 ms frames.
 - **Filter**: only speech of 0.2 to 2 s, after at least 0.5 s of silence,
-  is decoded. Conversation is longer, and is ignored.
+  is decoded. Conversation is longer, and is ignored. A command ends after
+  0.3 s of silence.
 - **Vosk** (French small model) can only answer one of the config's phrases,
   or `[unk]`. `libvosk` is loaded at run time; it and the model are downloaded
   into `~/.cache/voicy` on first run (curl and unzip).
@@ -17,6 +18,11 @@ microphone (cpal) -> earshot VAD -> segments -> filter -> Vosk, the config's phr
   raises the app's most recent window, or cycles its windows when one is
   already active. With no window, the script calls voicy back, and voicy has
   Plasma launch the app (`kstart --application`), in a scope of its own.
+- **Feedback**: Plasma's on-screen display shows the app, as for the volume,
+  and a short beep plays; a "?" when a command was almost heard.
+
+Each line of the log ends with what each step took after the end of speech,
+e.g. `mic 45 + silence 300 + decode 50 + feedback 0 + switch 5 = 400 ms`.
 
 Live, it uses about 0.2% of one core and 140 MB of RAM.
 
@@ -50,6 +56,7 @@ cargo run --release -- --no-tray             # no tray icon
 cargo run --release -- --no-switch           # only print the app asked for
 cargo run --release -- --switch firefox      # switch once, as if "go firefox" was said
 cargo run --release -- --save segments       # keep each segment as a WAV
+cargo run --release -- --no-filter           # decode every segment, even long ones
 cargo run --release -- segments/*.wav        # 16 kHz mono WAVs, same pipeline
 cargo run --release -- --help
 ```
@@ -58,8 +65,9 @@ cargo run --release -- --help
 
 `~/.config/voicy/config.toml`, written on first run from
 [src/config.toml](src/config.toml), which documents it: the prefix, the
-confidence threshold, and each command, with the names it answers to and the
-app it switches to. Names must be words of the model's vocabulary: voicy warns
+confidence threshold, how voicy listens (microphone buffer, end silence,
+filter), the notification and the beep, and each command, with the names it
+answers to and the app it switches to. Names must be words of the model's vocabulary: voicy warns
 about the others, which it can't hear.
 
 ## Develop

@@ -1,6 +1,8 @@
-//! The commands voicy answers to, from ~/.config/voicy/config.toml.
+//! The commands voicy answers to, and how it listens, from
+//! ~/.config/voicy/config.toml.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::Deserialize;
 
@@ -14,8 +16,111 @@ const DEFAULT: &str = include_str!("config.toml");
 pub struct Config {
     pub prefix: String,
     pub min_confidence: f64,
+    #[serde(default)]
+    pub listen: Listen,
+    #[serde(default)]
+    pub notification: Notification,
+    #[serde(default)]
+    pub sound: Sound,
     #[serde(rename = "command")]
     pub commands: Vec<Command>,
+}
+
+/// How voicy hears a command: the delays it adds, and the speech it decodes.
+#[derive(Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+#[expect(
+    clippy::struct_field_names,
+    reason = "the config's keys say their unit"
+)]
+pub struct Listen {
+    /// The microphone hands audio over in blocks this long.
+    pub buffer_ms: u32,
+    /// The silence that ends a command.
+    pub end_silence_ms: u32,
+    /// Only speech this long is decoded...
+    pub min_speech_ms: u32,
+    pub max_speech_ms: u32,
+    /// ...after at least this much silence.
+    pub min_gap_ms: u32,
+}
+
+impl Default for Listen {
+    fn default() -> Self {
+        Self {
+            buffer_ms: 16,
+            end_silence_ms: 300,
+            min_speech_ms: 200,
+            max_speech_ms: 2000,
+            min_gap_ms: 500,
+        }
+    }
+}
+
+impl Listen {
+    pub fn end_silence(&self) -> Duration {
+        ms(self.end_silence_ms)
+    }
+
+    pub fn min_speech(&self) -> Duration {
+        ms(self.min_speech_ms)
+    }
+
+    pub fn max_speech(&self) -> Duration {
+        ms(self.max_speech_ms)
+    }
+
+    pub fn min_gap(&self) -> Duration {
+        ms(self.min_gap_ms)
+    }
+}
+
+fn ms(ms: u32) -> Duration {
+    Duration::from_millis(ms.into())
+}
+
+/// What voicy shows when it hears a command, or almost one.
+#[derive(Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Notification {
+    pub enabled: bool,
+    #[serde(rename = "type")]
+    pub kind: NotificationKind,
+}
+
+impl Default for Notification {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            kind: NotificationKind::Kde,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum NotificationKind {
+    /// Plasma's on-screen display, as for the volume.
+    #[default]
+    Kde,
+}
+
+/// The beep voicy plays when it hears a command, or almost one.
+#[derive(Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Sound {
+    pub enabled: bool,
+    /// From 0 to 1.
+    pub volume: f32,
+}
+
+impl Default for Sound {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            volume: 0.3,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -52,6 +157,16 @@ impl Config {
         }
         if config.commands.is_empty() {
             return Err("no [[command]]".into());
+        }
+        let listen = &config.listen;
+        if !(1..=1000).contains(&listen.buffer_ms) {
+            return Err("listen.buffer_ms: from 1 to 1000".into());
+        }
+        if listen.end_silence_ms == 0 {
+            return Err("listen.end_silence_ms: more than 0".into());
+        }
+        if !(0.0..=1.0).contains(&config.sound.volume) {
+            return Err("sound.volume: from 0 to 1".into());
         }
         let phrases = config.phrases();
         for (i, (phrase, _)) in phrases.iter().enumerate() {
@@ -126,6 +241,23 @@ mod tests {
             "jetbrains-idea"
         );
         assert!(config.command_named("go code").is_none());
+        assert_eq!(config.listen.end_silence(), Duration::from_millis(300));
+        assert!(config.notification.enabled && config.sound.enabled);
+    }
+
+    #[test]
+    fn settings_are_optional() {
+        let config = Config::parse(
+            "prefix = \"go\"\nmin_confidence = 0.5\n\
+             [listen]\nend_silence_ms = 250\n\
+             [sound]\nenabled = false\n\
+             [[command]]\nsay = [\"a\"]\nswitch = \"a\"\n",
+        )
+        .unwrap();
+        assert_eq!(config.listen.end_silence_ms, 250);
+        assert_eq!(config.listen.buffer_ms, 16);
+        assert!(!config.sound.enabled);
+        assert_eq!(config.notification.kind, NotificationKind::Kde);
     }
 
     #[test]
@@ -148,6 +280,11 @@ mod tests {
             format!("prefix = \"go\"\nmin_confidence = 0.6\n{command}{command}"),
             format!("prefix = \"go\"\nmin_confidence = 0.6\ntypo = 1\n{command}"),
             format!("prefix = \"go\"\n{command}"),
+            format!("prefix = \"go\"\nmin_confidence = 0.6\n[listen]\nbuffer_ms = 0\n{command}"),
+            format!(
+                "prefix = \"go\"\nmin_confidence = 0.6\n[notification]\ntype = \"x\"\n{command}"
+            ),
+            format!("prefix = \"go\"\nmin_confidence = 0.6\n[sound]\nvolume = 2.0\n{command}"),
         ];
         for text in bad {
             assert!(Config::parse(&text).is_err(), "{text}");

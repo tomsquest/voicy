@@ -33,16 +33,20 @@ impl Launcher {
     }
 }
 
+/// Connects to the session bus, where the KWin script will call back.
+pub fn session_bus() -> Result<Connection, String> {
+    zbus::block_on(async {
+        zbus::connection::Builder::session()?
+            .serve_at(OBJECT, Launcher)?
+            .build()
+            .await
+    })
+    .map_err(|e| format!("session D-Bus: {e}"))
+}
+
 impl Switcher {
-    /// Connects to the session bus, where the KWin script will call back.
-    pub fn connect() -> Result<Self, String> {
-        let connection = zbus::block_on(async {
-            zbus::connection::Builder::session()?
-                .serve_at(OBJECT, Launcher)?
-                .build()
-                .await
-        })
-        .map_err(|e| format!("session D-Bus: {e}"))?;
+    /// Switches over `connection`, from [`session_bus`].
+    pub fn new(connection: Connection) -> Result<Self, String> {
         Ok(Self {
             connection,
             scripts: sys::runtime_dir()?,
@@ -150,7 +154,15 @@ fn launch(desktop_id: &str) -> Result<(), String> {
 
 /// The `StartupWMClass` of the app's desktop file.
 fn startup_wm_class(desktop_id: &str) -> Option<String> {
-    wm_class(&std::fs::read_to_string(desktop_file(desktop_id)?).ok()?)
+    desktop_key(desktop_id, "StartupWMClass")
+}
+
+/// A key of the app's desktop file, from its [Desktop Entry] group.
+pub fn desktop_key(desktop_id: &str, key: &str) -> Option<String> {
+    entry_key(
+        &std::fs::read_to_string(desktop_file(desktop_id)?).ok()?,
+        key,
+    )
 }
 
 /// `<id>.desktop`, in the XDG data dirs, the user's first.
@@ -168,15 +180,15 @@ fn desktop_file(desktop_id: &str) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-/// `StartupWMClass`, from a desktop file's [Desktop Entry] group.
-fn wm_class(text: &str) -> Option<String> {
+/// `key`, from a desktop file's [Desktop Entry] group.
+fn entry_key(text: &str, key: &str) -> Option<String> {
     let mut in_main_group = false;
     for line in text.lines().map(str::trim) {
         if line.starts_with('[') {
             in_main_group = line == "[Desktop Entry]";
         } else if in_main_group
-            && let Some((key, value)) = line.split_once('=')
-            && key.trim() == "StartupWMClass"
+            && let Some((name, value)) = line.split_once('=')
+            && name.trim() == key
         {
             return Some(value.trim().to_string());
         }
@@ -189,12 +201,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wm_class_is_read_from_the_main_group() {
+    fn keys_are_read_from_the_main_group() {
+        let wm_class = |text| entry_key(text, "StartupWMClass");
         let desktop = "[Desktop Entry]\nName=Firefox\nExec=firefox %u\nStartupWMClass=firefox\n\n\
                        [Desktop Action new-window]\nStartupWMClass=other\n";
         assert_eq!(wm_class(desktop).as_deref(), Some("firefox"));
         assert_eq!(wm_class("[Desktop Action a]\nStartupWMClass=other\n"), None);
         assert_eq!(wm_class("[Desktop Entry]\nName=App\n"), None);
+        assert_eq!(entry_key(desktop, "Name").as_deref(), Some("Firefox"));
     }
 
     #[test]
