@@ -46,3 +46,13 @@ Open ideas, not a plan. Delete an item once done or dropped.
 
 - [ ] Profile CPU and memory over a long run. Known: ~2.5 MB more after each Stop/Listen (libvosk reloading the model?)
 - [ ] Homebrew (Linuxbrew) formula
+
+## Missing tests
+
+Only a live run checks these today: nothing catches a regression in them before the microphone does.
+
+- [ ] Switching: on a private session bus (`dbus-run-session`), a fake KWin (`org.kde.KWin`, `/Scripting`) that records the script loaded and runs its callback, to check the switch to an open window and the launch through `org.voicy.Launcher` (`kstart` faked on `PATH`)
+- [ ] Notifications: the same bus, with fake `org.kde.osdService` and `org.freedesktop.Notifications`, to check the text, the icon, the expiry, and what happens when neither runs
+- [ ] `voicy setup`: a temporary `HOME` and a fake `systemctl` on `PATH`, to check the unit written, the binary copied, the commands run, and `--remove`
+- [ ] Microphone: the frames from a fake input device (cpal has none; PipeWire's null sink in CI?), and that Stop frees the device
+- [ ] Tray: Listen, Stop and Quit reach the main loop (`tray::Request`), without a tray host
