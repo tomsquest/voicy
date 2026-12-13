@@ -18,11 +18,12 @@ microphone (cpal) -> earshot VAD -> segments -> filter -> Vosk, the config's phr
   raises the app's most recent window, or cycles its windows when one is
   already active. With no window, the script calls voicy back, and voicy has
   Plasma launch the app (`kstart --application`), in a scope of its own.
-- **Feedback**: Plasma's on-screen display shows the app, as for the volume,
-  and a short beep plays; a "?" when a command was almost heard.
+- **Notification**: what the command does, "Switch to Firefox", in Plasma's
+  on-screen display or a desktop notification; a question when a command
+  was almost heard.
 
 Each line of the log ends with what each step took after the end of speech,
-e.g. `mic 45 + silence 300 + decode 50 + feedback 0 + switch 5 = 400 ms`.
+e.g. `mic 45 + silence 300 + decode 50 + notify 0 + switch 5 = 400 ms`.
 
 Live, it uses about 0.2% of one core and 140 MB of RAM.
 
@@ -66,7 +67,7 @@ cargo run --release -- --help
 `~/.config/voicy/config.toml`, written on first run from
 [src/config.toml](src/config.toml), which documents it: the prefix, the
 confidence threshold, how voicy listens (microphone buffer, end silence,
-filter), the notification and the beep, and each command, with the names it
+filter), the notification, and each command, with the names it
 answers to and the app it switches to. Names must be words of the model's vocabulary: voicy warns
 about the others, which it can't hear.
 

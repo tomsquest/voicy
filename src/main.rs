@@ -2,7 +2,7 @@
 
 mod audio;
 mod config;
-mod feedback;
+mod notify;
 mod segmenter;
 mod setup;
 mod switch;
@@ -17,7 +17,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use config::Config;
-use feedback::Feedback;
+use notify::Notifier;
 use segmenter::{Frame, Segment, Segmenter};
 use tray::Request;
 use zbus::Connection;
@@ -165,13 +165,16 @@ fn switch_once(config: &Path, name: &str) -> Result<(), String> {
     });
     if let Some(i) = command.and_then(|c| config.commands.iter().position(|o| std::ptr::eq(o, c))) {
         let started = Instant::now();
-        Feedback::new(&config, &bus).done(i);
-        eprintln!("feedback in {} µs", started.elapsed().as_micros());
+        if let Some(notifier) = Notifier::new(&config, &bus) {
+            notifier.done(i);
+        }
+        eprintln!("notified in {} µs", started.elapsed().as_micros());
     }
     let started = Instant::now();
     switch::Switcher::new(bus)?.switch(desktop_id, class)?;
     eprintln!("switched in {} µs", started.elapsed().as_micros());
-    // A launch happens when KWin calls back, and the beep plays: give them time to.
+    // A launch happens when KWin calls back, and a freedesktop notification is
+    // closed by a thread: give them time to.
     std::thread::sleep(Duration::from_millis(500));
     Ok(())
 }
@@ -316,7 +319,7 @@ fn listen(
             Some(bus) if args.switch => Some(switch::Switcher::new(bus.clone())?),
             _ => None,
         },
-        feedback: bus.map(|bus| Feedback::new(&config, bus)),
+        notifier: bus.and_then(|bus| Notifier::new(&config, bus)),
     };
     let started = Instant::now();
     let (mut vosk, left_out) = vosk::Vosk::load(config.phrases())?;
@@ -386,7 +389,7 @@ fn listen(
 struct Respond<'a> {
     config: &'a Config,
     switcher: Option<switch::Switcher>,
-    feedback: Option<Feedback>,
+    notifier: Option<Notifier>,
 }
 
 impl Respond<'_> {
@@ -394,24 +397,24 @@ impl Respond<'_> {
     /// did. Adds the time it took to `steps`.
     fn to(&self, decision: &vosk::Decision, steps: &mut Steps) -> String {
         let config = self.config;
-        let feedback = |steps: &mut Steps, show: &dyn Fn(&Feedback)| {
-            if let Some(feedback) = &self.feedback {
-                steps.time("feedback", || show(feedback));
+        let notify = |steps: &mut Steps, show: &dyn Fn(&Notifier)| {
+            if let Some(notifier) = &self.notifier {
+                steps.time("notify", || show(notifier));
             }
         };
         let Some(i) = decision.command else {
             let first = |text: &str| text.split_whitespace().next().map(str::to_lowercase);
             if first(&decision.heard).is_some() && first(&decision.heard) == first(&config.prefix) {
-                feedback(steps, &|feedback| feedback.unsure(None));
+                notify(steps, &|notifier| notifier.unsure(None));
             }
             return "no action".into();
         };
         let command = &config.commands[i];
         if decision.confidence < config.min_confidence {
-            feedback(steps, &|feedback| feedback.unsure(Some(i)));
+            notify(steps, &|notifier| notifier.unsure(Some(i)));
             return format!("{}?  ignored: low confidence", command.name());
         }
-        feedback(steps, &|feedback| feedback.done(i));
+        notify(steps, &|notifier| notifier.done(i));
         if let Some(switcher) = &self.switcher {
             let outcome = steps.time("switch", || {
                 switcher.switch(&command.switch, command.class.as_deref())

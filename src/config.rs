@@ -20,8 +20,6 @@ pub struct Config {
     pub listen: Listen,
     #[serde(default)]
     pub notification: Notification,
-    #[serde(default)]
-    pub sound: Sound,
     #[serde(rename = "command")]
     pub commands: Vec<Command>,
 }
@@ -86,6 +84,8 @@ pub struct Notification {
     pub enabled: bool,
     #[serde(rename = "type")]
     pub kind: NotificationKind,
+    /// How long a freedesktop notification stays; Plasma's OSD stays 1.8 s.
+    pub duration_ms: u32,
 }
 
 impl Default for Notification {
@@ -93,6 +93,7 @@ impl Default for Notification {
         Self {
             enabled: true,
             kind: NotificationKind::Kde,
+            duration_ms: 1000,
         }
     }
 }
@@ -103,24 +104,8 @@ pub enum NotificationKind {
     /// Plasma's on-screen display, as for the volume.
     #[default]
     Kde,
-}
-
-/// The beep voicy plays when it hears a command, or almost one.
-#[derive(Debug, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Sound {
-    pub enabled: bool,
-    /// From 0 to 1.
-    pub volume: f32,
-}
-
-impl Default for Sound {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            volume: 0.3,
-        }
-    }
+    /// A desktop notification, in a corner.
+    Freedesktop,
 }
 
 #[derive(Debug, Deserialize)]
@@ -164,9 +149,6 @@ impl Config {
         }
         if listen.end_silence_ms == 0 {
             return Err("listen.end_silence_ms: more than 0".into());
-        }
-        if !(0.0..=1.0).contains(&config.sound.volume) {
-            return Err("sound.volume: from 0 to 1".into());
         }
         let phrases = config.phrases();
         for (i, (phrase, _)) in phrases.iter().enumerate() {
@@ -242,7 +224,7 @@ mod tests {
         );
         assert!(config.command_named("go code").is_none());
         assert_eq!(config.listen.end_silence(), Duration::from_millis(300));
-        assert!(config.notification.enabled && config.sound.enabled);
+        assert!(config.notification.enabled);
     }
 
     #[test]
@@ -250,14 +232,14 @@ mod tests {
         let config = Config::parse(
             "prefix = \"go\"\nmin_confidence = 0.5\n\
              [listen]\nend_silence_ms = 250\n\
-             [sound]\nenabled = false\n\
+             [notification]\ntype = \"freedesktop\"\n\
              [[command]]\nsay = [\"a\"]\nswitch = \"a\"\n",
         )
         .unwrap();
         assert_eq!(config.listen.end_silence_ms, 250);
         assert_eq!(config.listen.buffer_ms, 16);
-        assert!(!config.sound.enabled);
-        assert_eq!(config.notification.kind, NotificationKind::Kde);
+        assert_eq!(config.notification.kind, NotificationKind::Freedesktop);
+        assert_eq!(config.notification.duration_ms, 1000);
     }
 
     #[test]
@@ -284,7 +266,6 @@ mod tests {
             format!(
                 "prefix = \"go\"\nmin_confidence = 0.6\n[notification]\ntype = \"x\"\n{command}"
             ),
-            format!("prefix = \"go\"\nmin_confidence = 0.6\n[sound]\nvolume = 2.0\n{command}"),
         ];
         for text in bad {
             assert!(Config::parse(&text).is_err(), "{text}");

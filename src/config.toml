@@ -1,45 +1,78 @@
-# voicy: say the prefix, then a name, e.g. "go firefox".
-# Changes apply the next time voicy starts listening (Stop, then Listen).
+# voicy's config: every option is described here, with its default.
+#
+# voicy listens all the time. Say the prefix, then a command's name, e.g.
+# "go firefox", and it switches to that app.
+#
+# Changes apply the next time voicy starts listening: Stop, then Listen, from
+# the tray icon (or restart voicy). A mistake in this file is reported then,
+# with its line, and voicy doesn't listen until it is fixed.
+#
+# Each line of voicy's log (journalctl --user -u voicy -f) ends with what each
+# step took after you stopped speaking, e.g.
+#   mic 47 + silence 300 + decode 55 + notify 0 + switch 6 = 408 ms
+# so that you can tune [listen] and see the difference.
 
-# Said before every name: names alone fire on everyday speech.
+# Said before every name. Names alone fire on everyday speech; a prefix
+# makes a command something you say on purpose. Words of the French model's
+# vocabulary only, like the names below.
 prefix = "go"
 
-# Word confidence (0 to 1) below which a command is ignored.
+# Vosk's confidence in each word it heard, from 0 to 1. A command heard with
+# a word below this is ignored, and the notification asks "Switch to ...?"
+# instead. Higher: fewer commands by mistake, more commands missed.
 min_confidence = 0.6
 
-# How voicy hears a command. Each line of the log ends with what each step
-# took, after the end of speech: tune these and watch it.
+# How voicy hears a command: what it waits for, and which speech it decodes.
+# All durations are in milliseconds.
 [listen]
-# The microphone hands the audio over in blocks this long, in ms.
+# The microphone hands its audio over in blocks this long: a block is only
+# heard once it is whole. Smaller reacts sooner, and wakes voicy more often:
+# 16 ms costs about 1% of one core more than 128 ms. From 1 to 1000.
 buffer_ms = 16
-# The silence that ends a command, in ms. Shorter reacts sooner, but may cut
-# "go ... claude" in two, when you pause in it.
+# The silence that ends a command: voicy decodes once you have been quiet
+# this long. Shorter reacts sooner, but may cut a command in two when you
+# pause in it ("go ... claude"); then neither half is a command. More than 0.
 end_silence_ms = 300
-# Only speech this long is decoded, in ms: commands are short...
+# Only speech from min_speech_ms to max_speech_ms long is decoded: shorter is
+# a noise (a click, a cough), longer is conversation.
 min_speech_ms = 200
 max_speech_ms = 2000
-# ...and come after this much silence: commands aren't said mid-sentence.
+# ...and only after at least this much silence: commands aren't said in the
+# middle of a sentence.
 min_gap_ms = 500
 
-# Shown on a command, and on one almost heard ("go" then a name unknown, or
-# too unsure).
+# What voicy shows on a command: the action, e.g. "Switch to Firefox", with
+# the app's icon. On a command almost heard, it asks instead: "Switch to
+# Claude?" when it is too unsure (min_confidence), "Which app?" when it heard
+# the prefix but no name it knows.
 [notification]
+# true or false.
 enabled = true
-# "kde": Plasma's on-screen display, as for the volume. The only one for now.
+# Where it shows, one of:
+# - "kde": Plasma's on-screen display, the one for the volume, in the middle
+#   of the screen. It stays 1.8 s: Plasma sets that, not voicy, so
+#   duration_ms doesn't apply.
+# - "freedesktop": a desktop notification, in a corner, as any app sends
+#   (works with any desktop). voicy closes it after duration_ms, and it
+#   stays out of the notification history.
 type = "kde"
+# How long a "freedesktop" notification stays, in milliseconds.
+duration_ms = 1000
 
-# A short beep: rising on a command, falling on one almost heard.
-[sound]
-enabled = true
-# From 0 to 1.
-volume = 0.3
-
-# Each command: the names it answers to, and the app it switches to.
-# - say: words of the French model's vocabulary; voicy warns about the others.
-# - switch: the app's desktop file id (its .desktop file name, without
-#   ".desktop"). With no window, voicy launches it.
-# - class: optional, the window class, when it is neither the desktop id
-#   nor the desktop file's StartupWMClass.
+# The commands, as many as you like, each in a [[command]] block:
+# - say: the names it answers to, said after the prefix: "go claude". Words of
+#   the French model's vocabulary only: voicy warns, when it starts listening,
+#   about a name it can't hear. A name may be several words, to spell one the
+#   model doesn't know (see IntelliJ, below). A name in two commands is an
+#   error.
+# - switch: the app, by its desktop file id, the name of its .desktop file
+#   without ".desktop" (found in the applications folder of the XDG data
+#   dirs: ~/.local/share/applications, /usr/share/applications, Flatpak's...).
+#   voicy raises the app's most recent window; when the app is already in
+#   front, the next of its windows; with no window, it launches the app. The
+#   notification shows the desktop file's Name and Icon.
+# - class: optional. The app's window class, when it is neither the desktop
+#   id nor the desktop file's StartupWMClass, so that voicy finds its windows.
 
 [[command]]
 say = ["claude"]

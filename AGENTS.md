@@ -6,7 +6,8 @@
   Small changes (a README fix, say) go on main only when asked.
 - Commit only once the change has been tried for real (live, on the
   microphone), not before.
-- When the work on a branch is done, before opening its pull request:
+- Publishing comes last, once the user has tried the branch live and is
+  happy with the result. Then, before opening its pull request:
   1. run `/simplify`, and apply what it finds;
   2. run `/code-review high`, and fix every finding;
   3. run `cargo fmt`, `cargo clippy --all-targets` and `cargo test`;
