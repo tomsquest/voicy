@@ -110,6 +110,10 @@ mod tests {
     const SPEECH: f32 = 0.9;
     const SILENCE: f32 = 0.0;
 
+    fn segmenter() -> Segmenter {
+        Segmenter::new(FRAME_DURATION * END_SILENCE_FRAMES)
+    }
+
     /// Feeds `n` frames of probability `prob`; returns the segments that ended.
     fn feed(segmenter: &mut Segmenter, prob: f32, n: u32) -> Vec<Segment> {
         (0..n)
@@ -119,13 +123,13 @@ mod tests {
 
     #[test]
     fn silence_makes_no_segment() {
-        let mut s = Segmenter::new(FRAME_DURATION * END_SILENCE_FRAMES);
+        let mut s = segmenter();
         assert!(feed(&mut s, SILENCE, 500).is_empty());
     }
 
     #[test]
     fn speech_then_silence_makes_one_segment() {
-        let mut s = Segmenter::new(FRAME_DURATION * END_SILENCE_FRAMES);
+        let mut s = segmenter();
         assert!(feed(&mut s, SILENCE, 100).is_empty());
         assert!(feed(&mut s, SPEECH, 50).is_empty());
         let segments = feed(&mut s, SILENCE, END_SILENCE_FRAMES);
@@ -140,7 +144,7 @@ mod tests {
 
     #[test]
     fn a_short_pause_doesnt_split_a_segment() {
-        let mut s = Segmenter::new(FRAME_DURATION * END_SILENCE_FRAMES);
+        let mut s = segmenter();
         feed(&mut s, SPEECH, 20);
         assert!(feed(&mut s, SILENCE, END_SILENCE_FRAMES - 1).is_empty());
         feed(&mut s, SPEECH, 20);
@@ -154,7 +158,7 @@ mod tests {
 
     #[test]
     fn the_second_segment_knows_the_gap_before_it() {
-        let mut s = Segmenter::new(FRAME_DURATION * END_SILENCE_FRAMES);
+        let mut s = segmenter();
         feed(&mut s, SPEECH, 10);
         feed(&mut s, SILENCE, END_SILENCE_FRAMES);
         feed(&mut s, SILENCE, 30);
@@ -174,7 +178,7 @@ mod tests {
 
     #[test]
     fn endless_speech_is_cut() {
-        let mut s = Segmenter::new(FRAME_DURATION * END_SILENCE_FRAMES);
+        let mut s = segmenter();
         let segments = feed(&mut s, SPEECH, MAX_FRAMES + 10);
         assert_eq!(segments.len(), 1);
         assert_eq!(segments[0].speech, FRAME_DURATION * MAX_FRAMES);

@@ -71,17 +71,17 @@ struct Args {
 /// kept, commands, not conversation.
 fn rejection(listen: &config::Listen, segment: &Segment) -> Option<String> {
     let secs = |d: Duration| d.as_secs_f32();
-    if segment.speech < listen.min_speech() {
-        return Some(format!("too short (< {}s)", secs(listen.min_speech())));
+    if segment.speech < listen.min_speech {
+        return Some(format!("too short (< {}s)", secs(listen.min_speech)));
     }
-    if segment.speech > listen.max_speech() {
-        return Some(format!("too long (> {}s)", secs(listen.max_speech())));
+    if segment.speech > listen.max_speech {
+        return Some(format!("too long (> {}s)", secs(listen.max_speech)));
     }
-    let gap = segment.gap_before.filter(|&gap| gap < listen.min_gap())?;
+    let gap = segment.gap_before.filter(|&gap| gap < listen.min_gap)?;
     Some(format!(
         "follows other speech ({:.1}s gap < {}s)",
         secs(gap),
-        secs(listen.min_gap())
+        secs(listen.min_gap)
     ))
 }
 
@@ -155,26 +155,28 @@ fn main() {
 }
 
 /// `--switch NAME`: switches to the app, as if the prefix then NAME had been
-/// said. NAME may also be any desktop file id.
+/// said, and notifies as then. NAME may also be any desktop file id.
 fn switch_once(config: &Path, name: &str) -> Result<(), String> {
     let config = Config::load(config)?;
     let bus = switch::session_bus()?;
-    let command = config.command_named(name);
-    let (desktop_id, class) = command.map_or((name, None), |command| {
-        (command.switch.as_str(), command.class.as_deref())
-    });
-    if let Some(i) = command.and_then(|c| config.commands.iter().position(|o| std::ptr::eq(o, c))) {
-        let started = Instant::now();
-        if let Some(notifier) = Notifier::new(&config, &bus) {
-            notifier.done(i);
-        }
-        eprintln!("notified in {} µs", started.elapsed().as_micros());
+    if let Some((i, _)) = config.command_named(name) {
+        let respond = Respond {
+            config: &config,
+            notifier: Notifier::new(&config, &bus),
+            switcher: Some(switch::Switcher::new(bus)?),
+        };
+        let heard = vosk::Decision {
+            command: Some(i),
+            heard: format!("{} {name}", config.prefix),
+            confidence: 1.0,
+        };
+        let mut steps = Steps::default();
+        let outcome = respond.to(&heard, &mut steps);
+        eprintln!("{outcome}{steps}");
+    } else {
+        switch::Switcher::new(bus)?.switch(name, None)?;
     }
-    let started = Instant::now();
-    switch::Switcher::new(bus)?.switch(desktop_id, class)?;
-    eprintln!("switched in {} µs", started.elapsed().as_micros());
-    // A launch happens when KWin calls back, and a freedesktop notification is
-    // closed by a thread: give them time to.
+    // A launch happens when KWin calls back: give it time to.
     std::thread::sleep(Duration::from_millis(500));
     Ok(())
 }
@@ -333,10 +335,10 @@ fn listen(
         vosk.phrase_count()
     );
     let live = interrupt.is_some();
-    let (microphone, frames) = frames(&args.files, interrupt, ms(listen.buffer_ms))?;
+    let (microphone, frames) = frames(&args.files, interrupt, listen.buffer)?;
 
     let (listening, cpu_at_start) = (Instant::now(), cpu_time());
-    let mut segmenter = Segmenter::new(listen.end_silence());
+    let mut segmenter = Segmenter::new(listen.end_silence);
     let mut stats = Stats::default();
     for (file, frame) in frames {
         let speech_prob = detector.predict(&frame[..]).as_f32();
@@ -357,7 +359,9 @@ fn listen(
             "{source}  {:4.2}s speech{saved}",
             segment.speech.as_secs_f32()
         );
-        if let Some(reason) = rejection(listen, &segment).filter(|_| args.filter) {
+        if args.filter
+            && let Some(reason) = rejection(listen, &segment)
+        {
             println!("{head}  -> ignored: {reason}");
             continue;
         }
@@ -366,14 +370,17 @@ fn listen(
         if let Some((_, lag)) = &microphone {
             steps.add("mic", lag.get());
         }
-        steps.add("silence", listen.end_silence());
-        let decision = steps.time("decode", || vosk.decide(&segment.samples));
+        steps.add("silence", listen.end_silence);
+        let deciding = Instant::now();
+        let decision = vosk.decide(&segment.samples);
+        let decode = deciding.elapsed();
+        steps.add("decode", decode);
         stats.decisions += 1;
-        stats.deciding += steps.last();
+        stats.deciding += decode;
         let outcome = respond.to(&decision, &mut steps);
-        stats.actions += u32::from(outcome.starts_with("ACTION"));
+        stats.actions += u32::from(matches!(outcome, Outcome::Action(_)));
         println!(
-            "{head}  -> {outcome} (heard \"{}\", conf {:.2}){steps}",
+            "{head}  -> {outcome}  (heard \"{}\", conf {:.2}){steps}",
             decision.heard, decision.confidence
         );
     }
@@ -393,37 +400,55 @@ struct Respond<'a> {
 }
 
 impl Respond<'_> {
-    /// Shows what was heard, switches if it was a command, and says what it
-    /// did. Adds the time it took to `steps`.
-    fn to(&self, decision: &vosk::Decision, steps: &mut Steps) -> String {
+    /// Notifies what was heard, and switches if it was a command. Adds the
+    /// time each took to `steps`.
+    fn to(&self, decision: &vosk::Decision, steps: &mut Steps) -> Outcome<'_> {
         let config = self.config;
-        let notify = |steps: &mut Steps, show: &dyn Fn(&Notifier)| {
-            if let Some(notifier) = &self.notifier {
-                steps.time("notify", || show(notifier));
-            }
-        };
         let Some(i) = decision.command else {
-            let first = |text: &str| text.split_whitespace().next().map(str::to_lowercase);
-            if first(&decision.heard).is_some() && first(&decision.heard) == first(&config.prefix) {
-                notify(steps, &|notifier| notifier.unsure(None));
+            if config.has_prefix(&decision.heard) {
+                self.notify(steps, |notifier| notifier.unsure(None));
             }
-            return "no action".into();
+            return Outcome::Nothing;
         };
         let command = &config.commands[i];
         if decision.confidence < config.min_confidence {
-            notify(steps, &|notifier| notifier.unsure(Some(i)));
-            return format!("{}?  ignored: low confidence", command.name());
+            self.notify(steps, |notifier| notifier.unsure(Some(i)));
+            return Outcome::Unsure(command.name());
         }
-        notify(steps, &|notifier| notifier.done(i));
+        self.notify(steps, |notifier| notifier.done(i));
         if let Some(switcher) = &self.switcher {
-            let outcome = steps.time("switch", || {
+            let switched = steps.time("switch", || {
                 switcher.switch(&command.switch, command.class.as_deref())
             });
-            if let Err(message) = outcome {
+            if let Err(message) = switched {
                 eprintln!("switching to {}: {message}", command.switch);
             }
         }
-        format!("ACTION {} ", command.name())
+        Outcome::Action(command.name())
+    }
+
+    fn notify(&self, steps: &mut Steps, show: impl FnOnce(&Notifier)) {
+        if let Some(notifier) = &self.notifier {
+            steps.time("notify", || show(notifier));
+        }
+    }
+}
+
+/// What voicy did with what it heard; each holds the command's name.
+enum Outcome<'a> {
+    Nothing,
+    /// A command, heard too unsure.
+    Unsure(&'a str),
+    Action(&'a str),
+}
+
+impl std::fmt::Display for Outcome<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Nothing => write!(f, "no action"),
+            Self::Unsure(name) => write!(f, "{name}?  ignored: low confidence"),
+            Self::Action(name) => write!(f, "ACTION {name}"),
+        }
     }
 }
 
@@ -443,10 +468,6 @@ impl Steps {
         self.add(name, started.elapsed());
         result
     }
-
-    fn last(&self) -> Duration {
-        self.0.last().map_or(Duration::ZERO, |&(_, took)| took)
-    }
 }
 
 impl std::fmt::Display for Steps {
@@ -460,10 +481,6 @@ impl std::fmt::Display for Steps {
         let total: Duration = self.0.iter().map(|&(_, took)| took).sum();
         write!(f, " = {:.0} ms", ms(total))
     }
-}
-
-fn ms(ms: u32) -> Duration {
-    Duration::from_millis(ms.into())
 }
 
 /// CPU time this process used, from /proc (Linux, 100 clock ticks a second).
@@ -578,9 +595,8 @@ mod tests {
     #[test]
     fn steps_add_up() {
         let mut steps = Steps::default();
-        steps.add("silence", ms(400));
-        steps.add("decode", ms(54));
+        steps.add("silence", Duration::from_millis(400));
+        steps.add("decode", Duration::from_millis(54));
         assert_eq!(steps.to_string(), " | silence 400 + decode 54 = 454 ms");
-        assert_eq!(steps.last(), ms(54));
     }
 }

@@ -25,56 +25,37 @@ pub struct Config {
 }
 
 /// How voicy hears a command: the delays it adds, and the speech it decodes.
+/// In the file, each is a whole number of milliseconds, `<name>_ms`.
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-#[expect(
-    clippy::struct_field_names,
-    reason = "the config's keys say their unit"
-)]
 pub struct Listen {
     /// The microphone hands audio over in blocks this long.
-    pub buffer_ms: u32,
+    #[serde(rename = "buffer_ms", deserialize_with = "millis")]
+    pub buffer: Duration,
     /// The silence that ends a command.
-    pub end_silence_ms: u32,
+    #[serde(rename = "end_silence_ms", deserialize_with = "millis")]
+    pub end_silence: Duration,
     /// Only speech this long is decoded...
-    pub min_speech_ms: u32,
-    pub max_speech_ms: u32,
+    #[serde(rename = "min_speech_ms", deserialize_with = "millis")]
+    pub min_speech: Duration,
+    #[serde(rename = "max_speech_ms", deserialize_with = "millis")]
+    pub max_speech: Duration,
     /// ...after at least this much silence.
-    pub min_gap_ms: u32,
+    #[serde(rename = "min_gap_ms", deserialize_with = "millis")]
+    pub min_gap: Duration,
 }
 
 impl Default for Listen {
     fn default() -> Self {
+        let ms = Duration::from_millis;
         Self {
-            buffer_ms: 16,
-            end_silence_ms: 300,
-            min_speech_ms: 200,
-            max_speech_ms: 2000,
-            min_gap_ms: 500,
+            buffer: ms(16),
+            end_silence: ms(300),
+            min_speech: ms(200),
+            max_speech: ms(2000),
+            min_gap: ms(500),
         }
     }
-}
-
-impl Listen {
-    pub fn end_silence(&self) -> Duration {
-        ms(self.end_silence_ms)
-    }
-
-    pub fn min_speech(&self) -> Duration {
-        ms(self.min_speech_ms)
-    }
-
-    pub fn max_speech(&self) -> Duration {
-        ms(self.max_speech_ms)
-    }
-
-    pub fn min_gap(&self) -> Duration {
-        ms(self.min_gap_ms)
-    }
-}
-
-fn ms(ms: u32) -> Duration {
-    Duration::from_millis(ms.into())
 }
 
 /// What voicy shows when it hears a command, or almost one.
@@ -85,7 +66,8 @@ pub struct Notification {
     #[serde(rename = "type")]
     pub kind: NotificationKind,
     /// How long a freedesktop notification stays; Plasma's OSD stays 1.8 s.
-    pub duration_ms: u32,
+    #[serde(rename = "duration_ms", deserialize_with = "millis")]
+    pub duration: Duration,
 }
 
 impl Default for Notification {
@@ -93,9 +75,14 @@ impl Default for Notification {
         Self {
             enabled: true,
             kind: NotificationKind::Kde,
-            duration_ms: 1000,
+            duration: Duration::from_millis(1000),
         }
     }
+}
+
+/// A whole number of milliseconds.
+fn millis<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Duration, D::Error> {
+    u64::deserialize(deserializer).map(Duration::from_millis)
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
@@ -144,10 +131,10 @@ impl Config {
             return Err("no [[command]]".into());
         }
         let listen = &config.listen;
-        if !(1..=1000).contains(&listen.buffer_ms) {
+        if !(1..=1000).contains(&listen.buffer.as_millis()) {
             return Err("listen.buffer_ms: from 1 to 1000".into());
         }
-        if listen.end_silence_ms == 0 {
+        if listen.end_silence.is_zero() {
             return Err("listen.end_silence_ms: more than 0".into());
         }
         let phrases = config.phrases();
@@ -183,12 +170,21 @@ impl Config {
             .collect()
     }
 
-    /// The command answering to `name`, said without the prefix.
-    pub fn command_named(&self, name: &str) -> Option<&Command> {
+    /// The command answering to `name`, said without the prefix, and its index.
+    pub fn command_named(&self, name: &str) -> Option<(usize, &Command)> {
         let name = words(name);
         self.commands
             .iter()
-            .find(|command| command.say.iter().any(|said| words(said) == name))
+            .enumerate()
+            .find(|(_, command)| command.say.iter().any(|said| words(said) == name))
+    }
+
+    /// Whether `heard` starts with the prefix: a command was asked for.
+    pub fn has_prefix(&self, heard: &str) -> bool {
+        let (heard, prefix) = (words(heard), words(&self.prefix));
+        heard
+            .strip_prefix(&prefix)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
     }
 }
 
@@ -219,11 +215,14 @@ mod tests {
         assert!(phrases.contains(&("go code".into(), 4)));
         assert!(phrases.contains(&("go intel li j".into(), 4)));
         assert_eq!(
-            config.command_named("Code").unwrap().switch,
+            config.command_named("Code").unwrap().1.switch,
             "jetbrains-idea"
         );
         assert!(config.command_named("go code").is_none());
-        assert_eq!(config.listen.end_silence(), Duration::from_millis(300));
+        assert_eq!(config.command_named("claude").unwrap().0, 0);
+        assert!(config.has_prefix("go [unk]") && config.has_prefix("Go"));
+        assert!(!config.has_prefix("gone") && !config.has_prefix(""));
+        assert_eq!(config.listen.end_silence, Duration::from_millis(300));
         assert!(config.notification.enabled);
     }
 
@@ -236,10 +235,10 @@ mod tests {
              [[command]]\nsay = [\"a\"]\nswitch = \"a\"\n",
         )
         .unwrap();
-        assert_eq!(config.listen.end_silence_ms, 250);
-        assert_eq!(config.listen.buffer_ms, 16);
+        assert_eq!(config.listen.end_silence, Duration::from_millis(250));
+        assert_eq!(config.listen.buffer, Duration::from_millis(16));
         assert_eq!(config.notification.kind, NotificationKind::Freedesktop);
-        assert_eq!(config.notification.duration_ms, 1000);
+        assert_eq!(config.notification.duration, Duration::from_secs(1));
     }
 
     #[test]

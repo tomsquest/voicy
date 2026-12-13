@@ -59,7 +59,8 @@ impl Switcher {
     pub fn switch(&self, desktop_id: &str, class: Option<&str>) -> Result<(), String> {
         let name = script_name(desktop_id);
         let me = self.connection.unique_name().ok_or("no D-Bus name")?;
-        let wm_class = startup_wm_class(desktop_id);
+        let wm_class =
+            desktop_entry(desktop_id).and_then(|text| entry_key(&text, "StartupWMClass"));
         let class = class.or(wm_class.as_deref()).unwrap_or(desktop_id);
         let path = self.scripts.join(format!("{name}.js"));
         let temp = path.with_extension("js.tmp");
@@ -152,17 +153,9 @@ fn launch(desktop_id: &str) -> Result<(), String> {
     sys::spawn(Command::new("kstart").args(["--application", desktop_id]))
 }
 
-/// The `StartupWMClass` of the app's desktop file.
-fn startup_wm_class(desktop_id: &str) -> Option<String> {
-    desktop_key(desktop_id, "StartupWMClass")
-}
-
-/// A key of the app's desktop file, from its [Desktop Entry] group.
-pub fn desktop_key(desktop_id: &str, key: &str) -> Option<String> {
-    entry_key(
-        &std::fs::read_to_string(desktop_file(desktop_id)?).ok()?,
-        key,
-    )
+/// The app's desktop file, read: [`entry_key`] finds its keys.
+pub fn desktop_entry(desktop_id: &str) -> Option<String> {
+    std::fs::read_to_string(desktop_file(desktop_id)?).ok()
 }
 
 /// `<id>.desktop`, in the XDG data dirs, the user's first.
@@ -181,7 +174,7 @@ fn desktop_file(desktop_id: &str) -> Option<PathBuf> {
 }
 
 /// `key`, from a desktop file's [Desktop Entry] group.
-fn entry_key(text: &str, key: &str) -> Option<String> {
+pub fn entry_key(text: &str, key: &str) -> Option<String> {
     let mut in_main_group = false;
     for line in text.lines().map(str::trim) {
         if line.starts_with('[') {

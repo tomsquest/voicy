@@ -1,8 +1,8 @@
 //! What voicy shows when it hears a command, or almost one: Plasma's
 //! on-screen display, as for the volume, or a desktop notification.
 //!
-//! Neither waits: the OSD's D-Bus call expects no reply, and the notification
-//! is sent, then closed, on a thread of its own.
+//! Neither waits: their D-Bus calls expect no reply. A desktop notification
+//! expires by itself, after `duration`.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -11,20 +11,15 @@ use zbus::Connection;
 use zbus::zvariant::Value;
 
 use crate::config::{Config, NotificationKind};
-use crate::switch;
+use crate::switch::{desktop_entry, entry_key};
 
 pub struct Notifier {
     bus: Connection,
-    kind: Kind,
+    kind: NotificationKind,
+    /// How long a desktop notification stays.
+    duration: Duration,
     /// Each command's icon and name, from its desktop file.
     shown: Vec<(String, String)>,
-}
-
-enum Kind {
-    /// Plasma's on-screen display: it stays 1.8 s, which Plasma sets.
-    Kde,
-    /// A desktop notification, closed after the duration.
-    Freedesktop(Duration),
 }
 
 impl Notifier {
@@ -34,26 +29,21 @@ impl Notifier {
         if !notification.enabled {
             return None;
         }
-        let kind = match notification.kind {
-            NotificationKind::Kde => Kind::Kde,
-            NotificationKind::Freedesktop => {
-                Kind::Freedesktop(Duration::from_millis(notification.duration_ms.into()))
-            }
-        };
         let shown = config
             .commands
             .iter()
             .map(|command| {
-                let key = |key| switch::desktop_key(&command.switch, key);
+                let entry = desktop_entry(&command.switch).unwrap_or_default();
                 (
-                    key("Icon").unwrap_or_else(|| "application-x-executable".into()),
-                    key("Name").unwrap_or_else(|| command.name().into()),
+                    entry_key(&entry, "Icon").unwrap_or_else(|| "application-x-executable".into()),
+                    entry_key(&entry, "Name").unwrap_or_else(|| command.name().into()),
                 )
             })
             .collect();
         Some(Self {
             bus: bus.clone(),
-            kind,
+            kind: notification.kind,
+            duration: notification.duration,
             shown,
         })
     }
@@ -75,61 +65,52 @@ impl Notifier {
     }
 
     fn show(&self, icon: &str, text: &str) {
-        match self.kind {
-            Kind::Kde => {
-                if let Err(e) = osd(&self.bus, icon, text) {
-                    eprintln!("notification: {e}");
-                }
+        let sent = match self.kind {
+            NotificationKind::Kde => send(
+                &self.bus,
+                ("org.kde.plasmashell", "/org/kde/osdService"),
+                ("org.kde.osdService", "showText"),
+                &(icon, text),
+            ),
+            NotificationKind::Freedesktop => {
+                // Transient: it stays out of the history.
+                let hints = HashMap::from([
+                    ("transient", Value::from(true)),
+                    ("urgency", Value::from(0_u8)),
+                ]);
+                let timeout = i32::try_from(self.duration.as_millis()).unwrap_or(i32::MAX);
+                let no_actions: &[&str] = &[];
+                send(
+                    &self.bus,
+                    (
+                        "org.freedesktop.Notifications",
+                        "/org/freedesktop/Notifications",
+                    ),
+                    ("org.freedesktop.Notifications", "Notify"),
+                    &("voicy", 0_u32, icon, text, "", no_actions, hints, timeout),
+                )
             }
-            Kind::Freedesktop(duration) => {
-                let bus = self.bus.clone();
-                let (icon, text) = (icon.to_string(), text.to_string());
-                std::thread::spawn(move || {
-                    if let Err(e) = notify(&bus, &icon, &text, duration) {
-                        eprintln!("notification: {e}");
-                    }
-                });
-            }
+        };
+        if let Err(e) = sent {
+            eprintln!("notification: {e}");
         }
     }
 }
 
-/// Shows a desktop notification, then closes it after `duration`. Transient:
-/// it stays out of the history.
-fn notify(bus: &Connection, icon: &str, text: &str, duration: Duration) -> zbus::Result<()> {
-    let hints = HashMap::from([
-        ("transient", Value::from(true)),
-        ("urgency", Value::from(0_u8)),
-    ]);
-    let timeout = i32::try_from(duration.as_millis()).unwrap_or(i32::MAX);
-    let body = (
-        "voicy",
-        0_u32,
-        icon,
-        text,
-        "",
-        Vec::<&str>::new(),
-        hints,
-        timeout,
-    );
-    let (destination, path, interface) = (
-        Some("org.freedesktop.Notifications"),
-        "/org/freedesktop/Notifications",
-        Some("org.freedesktop.Notifications"),
-    );
-    let reply = zbus::block_on(bus.call_method(destination, path, interface, "Notify", &body))?;
-    let id: u32 = reply.body().deserialize()?;
-    std::thread::sleep(duration);
-    zbus::block_on(bus.call_method(destination, path, interface, "CloseNotification", &(id,)))?;
-    Ok(())
-}
-
-/// Asks Plasma to show `text`, without waiting for it.
-fn osd(bus: &Connection, icon: &str, text: &str) -> zbus::Result<()> {
-    let message = zbus::Message::method_call("/org/kde/osdService", "showText")?
-        .destination("org.kde.plasmashell")?
-        .interface("org.kde.osdService")?
+/// Calls a D-Bus method, without waiting for its reply.
+fn send<B>(
+    bus: &Connection,
+    (destination, path): (&str, &str),
+    (interface, method): (&str, &str),
+    body: &B,
+) -> zbus::Result<()>
+where
+    B: serde::Serialize + zbus::zvariant::DynamicType,
+{
+    let message = zbus::Message::method_call(path, method)?
+        .destination(destination)?
+        .interface(interface)?
         .with_flags(zbus::message::Flags::NoReplyExpected)?
-        .build(&(icon, text))?;
+        .build(body)?;
     zbus::block_on(bus.send(&message))
 }

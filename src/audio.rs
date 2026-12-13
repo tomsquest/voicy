@@ -18,20 +18,20 @@ const WAV: hound::WavSpec = hound::WavSpec {
     sample_format: hound::SampleFormat::Int,
 };
 
-/// How late the microphone's audio comes, as its last block said.
+/// At most how long a sample waits before voicy gets it, as the microphone's
+/// last block said: the block's length (its first sample waits for the last),
+/// plus the delay from its capture to its callback. In µs.
 #[derive(Default)]
-pub struct Lag {
-    /// The block's length: its first sample waited that long for the last.
-    block_us: AtomicU32,
-    /// From the block's capture to its callback.
-    delay_us: AtomicU32,
-}
+pub struct Lag(AtomicU32);
 
 impl Lag {
-    /// At most how long a sample waits before voicy gets it.
     pub fn get(&self) -> Duration {
-        let us = self.block_us.load(Ordering::Relaxed) + self.delay_us.load(Ordering::Relaxed);
-        Duration::from_micros(us.into())
+        Duration::from_micros(self.0.load(Ordering::Relaxed).into())
+    }
+
+    fn set(&self, lag: Duration) {
+        let us = u32::try_from(lag.as_micros()).unwrap_or(u32::MAX);
+        self.0.store(us, Ordering::Relaxed);
     }
 }
 
@@ -51,7 +51,7 @@ pub fn microphone(
     let config = cpal::StreamConfig {
         channels: 1,
         sample_rate: SAMPLE_RATE,
-        buffer_size: cpal::BufferSize::Fixed(frames_in(buffer, SAMPLE_RATE)),
+        buffer_size: cpal::BufferSize::Fixed(samples_in(buffer)),
     };
     let lag = Arc::new(Lag::default());
     let lag_seen = Arc::clone(&lag);
@@ -62,13 +62,8 @@ pub fn microphone(
             config,
             move |data: &[i16], info: &cpal::InputCallbackInfo| {
                 let at = info.timestamp();
-                let delay = at.callback.duration_since(at.capture);
                 let block = data.len() as u64 * 1_000_000 / u64::from(SAMPLE_RATE);
-                let us = |us: u128| u32::try_from(us).unwrap_or(u32::MAX);
-                lag_seen.block_us.store(us(block.into()), Ordering::Relaxed);
-                lag_seen
-                    .delay_us
-                    .store(us(delay.as_micros()), Ordering::Relaxed);
+                lag_seen.set(Duration::from_micros(block) + at.callback.duration_since(at.capture));
                 pending.extend_from_slice(data);
                 let whole = pending.len() / FRAME * FRAME;
                 for frame in pending[..whole].as_chunks::<FRAME>().0 {
@@ -97,9 +92,9 @@ pub fn microphone(
     Ok((stream, name, lag, frames))
 }
 
-/// Samples in `duration` at `rate`, at least one.
-pub fn frames_in(duration: Duration, rate: u32) -> u32 {
-    let samples = duration.as_micros() * u128::from(rate) / 1_000_000;
+/// Samples in `duration`, at least one.
+fn samples_in(duration: Duration) -> u32 {
+    let samples = duration.as_micros() * u128::from(SAMPLE_RATE) / 1_000_000;
     u32::try_from(samples).unwrap_or(u32::MAX).max(1)
 }
 
