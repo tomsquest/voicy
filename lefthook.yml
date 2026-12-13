@@ -1,0 +1,9 @@
+pre-commit:
+  commands:
+    check:
+      glob:
+        - "*.{rs,toml,lock,wav,svg}"
+        - "justfile"
+        - "lefthook.yml"
+      run: just fmt check
+      stage_fixed: true

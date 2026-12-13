@@ -75,7 +75,7 @@ impl Default for Notification {
         Self {
             enabled: true,
             kind: NotificationKind::Kde,
-            duration: Duration::from_millis(1000),
+            duration: Duration::from_secs(1),
         }
     }
 }

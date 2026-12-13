@@ -73,14 +73,17 @@ about the others, which it can't hear.
 
 ## Develop
 
-Needs Rust 1.88+ and the ALSA headers (`libasound2-dev`).
+Needs [rustup](https://rustup.rs), which installs the Rust version set in
+`rust-toolchain.toml`, the ALSA headers (`libasound2-dev`),
+[just](https://github.com/casey/just) and
+[lefthook](https://github.com/evilmartians/lefthook) (`lefthook install`
+once: formats, lints and tests before each commit; the first one downloads
+the model, so it needs the network; `LEFTHOOK=0 git commit` skips the hook).
 
 ```bash
-cargo fmt
-cargo clippy --all-targets    # pedantic lints, set in Cargo.toml
-cargo test                    # includes tests/recordings: real commands, end to end
+just check    # what CI runs: format check, lint, test
 ```
 
-CI runs the three on each push. To release, set the version in Cargo.toml,
+CI runs `just check` on each push. To release, set the version in Cargo.toml,
 then push a matching tag (`git tag v1.0.0 && git push origin v1.0.0`): the
 Release workflow checks, builds and publishes the binary.

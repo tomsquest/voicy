@@ -1,0 +1,4 @@
+# Bump on purpose: a newer clippy may bring new warnings.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
