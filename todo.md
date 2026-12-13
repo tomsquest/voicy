@@ -6,7 +6,7 @@ Open ideas, not a plan. Delete an item once done or dropped.
 
 - [ ] Streaming decode: feed Vosk frame by frame while the user speaks, instead of after the end of speech
   - Fire as soon as the partial result is exactly one phrase and ~150 ms of silence passed (400 ms otherwise); stop feeding past `max_speech_ms`
-  - Target ~200 ms after speech (now ~410 ms); profile CPU and memory. Needs branch `feedback` merged
+  - Target ~200 ms after speech (now ~410 ms); profile CPU and memory.
 - [ ] `buffer_ms`: 16 or 32? 16 ms reacts sooner but costs ~1% of a core more
 
 ## Feedback
@@ -44,6 +44,5 @@ Open ideas, not a plan. Delete an item once done or dropped.
 
 ## Release and quality
 
-- [ ] Release once branch `feedback` is merged
 - [ ] Profile CPU and memory over a long run. Known: ~2.5 MB more after each Stop/Listen (libvosk reloading the model?)
 - [ ] Homebrew (Linuxbrew) formula
