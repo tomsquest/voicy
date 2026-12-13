@@ -59,6 +59,11 @@ impl Segmenter {
         }
     }
 
+    /// The silence that ends a segment, in whole frames.
+    pub fn end_silence(&self) -> Duration {
+        FRAME_DURATION * self.end_silence
+    }
+
     /// Feeds one frame; returns a segment when one just ended.
     pub fn push(&mut self, frame: &Frame, speech_prob: f32) -> Option<Segment> {
         let now = self.frame;
@@ -172,7 +177,8 @@ mod tests {
 
     #[test]
     fn end_silence_is_rounded_up_to_frames() {
-        assert_eq!(Segmenter::new(Duration::from_millis(250)).end_silence, 16);
+        let s = Segmenter::new(Duration::from_millis(250));
+        assert_eq!(s.end_silence(), Duration::from_millis(256));
         assert_eq!(Segmenter::new(Duration::from_millis(1)).end_silence, 1);
     }
 

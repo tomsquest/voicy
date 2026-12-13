@@ -54,7 +54,7 @@ The first run downloads libvosk and the French model (about 50 MB) into
 ```bash
 cargo run --release                          # microphone and tray icon; Ctrl+C quits
 cargo run --release -- --no-tray             # no tray icon
-cargo run --release -- --no-switch           # only print the app asked for
+cargo run --release -- --no-switch           # only print the app asked for: no switch, no notification
 cargo run --release -- --switch firefox      # switch once, as if "go firefox" was said
 cargo run --release -- --save segments       # keep each segment as a WAV
 cargo run --release -- --no-filter           # decode every segment, even long ones

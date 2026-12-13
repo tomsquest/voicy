@@ -1,8 +1,9 @@
 //! What voicy shows when it hears a command, or almost one: Plasma's
 //! on-screen display, as for the volume, or a desktop notification.
 //!
-//! Neither waits: their D-Bus calls expect no reply. A desktop notification
-//! expires by itself, after `duration`.
+//! Neither waits: their D-Bus calls expect no reply, so a failure shows
+//! nowhere; voicy checks, when it starts listening, that something answers.
+//! A desktop notification expires by itself, after `duration`.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -12,6 +13,9 @@ use zbus::zvariant::Value;
 
 use crate::config::{Config, NotificationKind};
 use crate::switch::{desktop_entry, entry_key};
+
+const PLASMA: &str = "org.kde.plasmashell";
+const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 
 pub struct Notifier {
     bus: Connection,
@@ -40,6 +44,13 @@ impl Notifier {
                 )
             })
             .collect();
+        let service = match notification.kind {
+            NotificationKind::Kde => PLASMA,
+            NotificationKind::Freedesktop => NOTIFICATIONS,
+        };
+        if !has_owner(bus, service) {
+            eprintln!("warning: nothing owns {service} on D-Bus: notifications may not show");
+        }
         Some(Self {
             bus: bus.clone(),
             kind: notification.kind,
@@ -68,7 +79,7 @@ impl Notifier {
         let sent = match self.kind {
             NotificationKind::Kde => send(
                 &self.bus,
-                ("org.kde.plasmashell", "/org/kde/osdService"),
+                (PLASMA, "/org/kde/osdService"),
                 ("org.kde.osdService", "showText"),
                 &(icon, text),
             ),
@@ -82,11 +93,8 @@ impl Notifier {
                 let no_actions: &[&str] = &[];
                 send(
                     &self.bus,
-                    (
-                        "org.freedesktop.Notifications",
-                        "/org/freedesktop/Notifications",
-                    ),
-                    ("org.freedesktop.Notifications", "Notify"),
+                    (NOTIFICATIONS, "/org/freedesktop/Notifications"),
+                    (NOTIFICATIONS, "Notify"),
                     &("voicy", 0_u32, icon, text, "", no_actions, hints, timeout),
                 )
             }
@@ -95,6 +103,20 @@ impl Notifier {
             eprintln!("notification: {e}");
         }
     }
+}
+
+/// Whether a client owns `name` on the bus.
+fn has_owner(bus: &Connection, name: &str) -> bool {
+    let reply = zbus::block_on(bus.call_method(
+        Some("org.freedesktop.DBus"),
+        "/org/freedesktop/DBus",
+        Some("org.freedesktop.DBus"),
+        "NameHasOwner",
+        &(name,),
+    ));
+    reply
+        .and_then(|reply| reply.body().deserialize())
+        .unwrap_or(false)
 }
 
 /// Calls a D-Bus method, without waiting for its reply.

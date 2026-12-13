@@ -48,22 +48,22 @@ pub fn microphone(
     let name = device
         .description()
         .map_or_else(|_| "default".into(), |d| d.name().to_string());
-    let config = cpal::StreamConfig {
-        channels: 1,
-        sample_rate: SAMPLE_RATE,
-        buffer_size: cpal::BufferSize::Fixed(samples_in(buffer)),
-    };
     let lag = Arc::new(Lag::default());
-    let lag_seen = Arc::clone(&lag);
     let (tx, rx) = mpsc::sync_channel::<Frame>(256);
-    let mut pending: Vec<i16> = Vec::with_capacity(2 * FRAME);
-    let stream = device
-        .build_input_stream::<i16, _, _>(
+    let open = |buffer_size| {
+        let config = cpal::StreamConfig {
+            channels: 1,
+            sample_rate: SAMPLE_RATE,
+            buffer_size,
+        };
+        let (lag, tx) = (Arc::clone(&lag), tx.clone());
+        let mut pending: Vec<i16> = Vec::with_capacity(2 * FRAME);
+        device.build_input_stream::<i16, _, _>(
             config,
             move |data: &[i16], info: &cpal::InputCallbackInfo| {
                 let at = info.timestamp();
                 let block = data.len() as u64 * 1_000_000 / u64::from(SAMPLE_RATE);
-                lag_seen.set(Duration::from_micros(block) + at.callback.duration_since(at.capture));
+                lag.set(Duration::from_micros(block) + at.callback.duration_since(at.capture));
                 pending.extend_from_slice(data);
                 let whole = pending.len() / FRAME * FRAME;
                 for frame in pending[..whole].as_chunks::<FRAME>().0 {
@@ -74,7 +74,15 @@ pub fn microphone(
             |e| eprintln!("audio: {e}"),
             None,
         )
+    };
+    // A device may refuse the block size asked for: its own will do.
+    let stream = open(cpal::BufferSize::Fixed(samples_in(buffer)))
+        .or_else(|e| {
+            eprintln!("warning: {name} refuses blocks of {buffer:?} ({e}): using its own");
+            open(cpal::BufferSize::Default)
+        })
         .map_err(|e| format!("opening {name} at 16 kHz mono: {e}"))?;
+    drop(tx); // the stream holds its own: frames end if it goes
     stream.play().map_err(|e| e.to_string())?;
 
     let frames = std::iter::from_fn(move || {

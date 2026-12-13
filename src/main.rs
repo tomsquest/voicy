@@ -33,7 +33,7 @@ KDE Plasma 6: say the prefix, then a name, e.g. \"go firefox\". The commands are
 in ~/.config/voicy/config.toml, written on first run.
 
 --no-tray        no tray icon: listen until Ctrl+C
---no-switch      only print the command heard
+--no-switch      only print the command heard: no switch, no notification
 --save DIR       save each speech segment as a WAV in DIR
 --no-filter      decode every segment, not only the short ones after silence
                  that the config's [listen] asks for
@@ -173,6 +173,9 @@ fn switch_once(config: &Path, name: &str) -> Result<(), String> {
         let mut steps = Steps::default();
         let outcome = respond.to(&heard, &mut steps);
         eprintln!("{outcome}{steps}");
+        if let Outcome::Action(_, Err(message)) = outcome {
+            return Err(message);
+        }
     } else {
         switch::Switcher::new(bus)?.switch(name, None)?;
     }
@@ -268,7 +271,12 @@ fn run_live(args: &Args) -> Result<(), String> {
             tray.update(|tray| tray.listening = listening);
         }
     };
-    let bus = switch::session_bus()?;
+    // Notifications go with switching: --no-switch only prints.
+    let bus = if args.switch {
+        Some(switch::session_bus()?)
+    } else {
+        None
+    };
 
     let mut request = Request::Listen;
     loop {
@@ -284,7 +292,7 @@ fn run_live(args: &Args) -> Result<(), String> {
                     continue;
                 }
                 show(true);
-                let listened = listen(args, Some(&bus), Some(&interrupt));
+                let listened = listen(args, bus.as_ref(), Some(&interrupt));
                 release_memory();
                 show(false);
                 if tray.is_none() {
@@ -307,7 +315,7 @@ fn run_live(args: &Args) -> Result<(), String> {
 
 /// One listening session, on the microphone until `interrupt` is set, or on
 /// the files without one: loads the config and Vosk, and frees them when done.
-/// With `bus`, it shows what it hears, and switches unless `--no-switch`.
+/// With `bus`, it notifies and switches; without, it only prints.
 fn listen(
     args: &Args,
     bus: Option<&Connection>,
@@ -317,10 +325,9 @@ fn listen(
     let listen = &config.listen;
     let respond = Respond {
         config: &config,
-        switcher: match bus {
-            Some(bus) if args.switch => Some(switch::Switcher::new(bus.clone())?),
-            _ => None,
-        },
+        switcher: bus
+            .map(|bus| switch::Switcher::new(bus.clone()))
+            .transpose()?,
         notifier: bus.and_then(|bus| Notifier::new(&config, bus)),
     };
     let started = Instant::now();
@@ -370,7 +377,7 @@ fn listen(
         if let Some((_, lag)) = &microphone {
             steps.add("mic", lag.get());
         }
-        steps.add("silence", listen.end_silence);
+        steps.add("silence", segmenter.end_silence());
         let deciding = Instant::now();
         let decision = vosk.decide(&segment.samples);
         let decode = deciding.elapsed();
@@ -378,7 +385,10 @@ fn listen(
         stats.decisions += 1;
         stats.deciding += decode;
         let outcome = respond.to(&decision, &mut steps);
-        stats.actions += u32::from(matches!(outcome, Outcome::Action(_)));
+        if let Outcome::Action(_, Err(message)) = &outcome {
+            eprintln!("{message}");
+        }
+        stats.actions += u32::from(matches!(outcome, Outcome::Action(..)));
         println!(
             "{head}  -> {outcome}  (heard \"{}\", conf {:.2}){steps}",
             decision.heard, decision.confidence
@@ -416,15 +426,15 @@ impl Respond<'_> {
             return Outcome::Unsure(command.name());
         }
         self.notify(steps, |notifier| notifier.done(i));
-        if let Some(switcher) = &self.switcher {
-            let switched = steps.time("switch", || {
-                switcher.switch(&command.switch, command.class.as_deref())
-            });
-            if let Err(message) = switched {
-                eprintln!("switching to {}: {message}", command.switch);
-            }
-        }
-        Outcome::Action(command.name())
+        let switched = match &self.switcher {
+            Some(switcher) => steps
+                .time("switch", || {
+                    switcher.switch(&command.switch, command.class.as_deref())
+                })
+                .map_err(|message| format!("switching to {}: {message}", command.switch)),
+            None => Ok(()),
+        };
+        Outcome::Action(command.name(), switched)
     }
 
     fn notify(&self, steps: &mut Steps, show: impl FnOnce(&Notifier)) {
@@ -439,7 +449,8 @@ enum Outcome<'a> {
     Nothing,
     /// A command, heard too unsure.
     Unsure(&'a str),
-    Action(&'a str),
+    /// A command, and whether its switch worked.
+    Action(&'a str, Result<(), String>),
 }
 
 impl std::fmt::Display for Outcome<'_> {
@@ -447,7 +458,7 @@ impl std::fmt::Display for Outcome<'_> {
         match self {
             Self::Nothing => write!(f, "no action"),
             Self::Unsure(name) => write!(f, "{name}?  ignored: low confidence"),
-            Self::Action(name) => write!(f, "ACTION {name}"),
+            Self::Action(name, _) => write!(f, "ACTION {name}"),
         }
     }
 }

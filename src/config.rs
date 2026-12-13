@@ -137,6 +137,16 @@ impl Config {
         if listen.end_silence.is_zero() {
             return Err("listen.end_silence_ms: more than 0".into());
         }
+        if listen.min_speech > listen.max_speech {
+            return Err("listen.min_speech_ms: at most max_speech_ms".into());
+        }
+        if config.notification.duration.is_zero() {
+            // The desktop would keep it: 0 means "never expire".
+            return Err("notification.duration_ms: more than 0".into());
+        }
+        if !(0.0..=1.0).contains(&config.min_confidence) {
+            return Err("min_confidence: from 0 to 1".into());
+        }
         let phrases = config.phrases();
         for (i, (phrase, _)) in phrases.iter().enumerate() {
             if phrases[..i].iter().any(|(other, _)| other == phrase) {
@@ -262,6 +272,13 @@ mod tests {
             format!("prefix = \"go\"\nmin_confidence = 0.6\ntypo = 1\n{command}"),
             format!("prefix = \"go\"\n{command}"),
             format!("prefix = \"go\"\nmin_confidence = 0.6\n[listen]\nbuffer_ms = 0\n{command}"),
+            format!("prefix = \"go\"\nmin_confidence = 1.5\n{command}"),
+            format!(
+                "prefix = \"go\"\nmin_confidence = 0.6\n[listen]\nmin_speech_ms = 900\nmax_speech_ms = 800\n{command}"
+            ),
+            format!(
+                "prefix = \"go\"\nmin_confidence = 0.6\n[notification]\nduration_ms = 0\n{command}"
+            ),
             format!(
                 "prefix = \"go\"\nmin_confidence = 0.6\n[notification]\ntype = \"x\"\n{command}"
             ),
