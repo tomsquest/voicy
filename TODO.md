@@ -29,9 +29,16 @@ Open ideas, not a plan. Delete an item once done or dropped.
 - [ ] Names the model doesn't know (Gchat: "go chat"?): try phonetic spellings first
   - Multilingual models, custom vocabulary or training: probably overkill
 - [ ] Relax "go" for names that never fire by mistake
-- [ ] Several prefixes? One confidence for all, or per prefix?
+- [ ] Several prefixes, e.g. "go" / "va", "ouvre" / "ouvrir" / "open": a list in the config
+  - One confidence for all, or per prefix? Check each is in the model's vocabulary and doesn't fire by mistake
 - [ ] Tune the 0.6 confidence threshold on more recordings
+- [ ] Keep the audio of each action in `data/segments/`, to replay false positives ("go firefox", conf 0.98, while talking)
 - [ ] VAD thresholds in the config
+
+## Models (research)
+
+- [ ] `vosk-model-small-fr-0.22` is old: look for newer or better French models (Vosk, or other small offline engines), compare accuracy, latency and memory on the recordings in `data/segments/`
+- [ ] Our own model: train or adapt one on a few commands and my voice; worth it only if the off-the-shelf ones fall short
 
 ## Actions
 
