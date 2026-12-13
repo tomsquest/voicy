@@ -3,9 +3,10 @@
 # voicy listens all the time. Say the prefix, then a command's name, e.g.
 # "go firefox", and it switches to that app.
 #
-# Changes apply the next time voicy starts listening: Stop, then Listen, from
-# the tray icon (or restart voicy). A mistake in this file is reported then,
-# with its line, and voicy doesn't listen until it is fixed.
+# Edit it with `voicy config`, which checks it and has voicy read it again.
+# Edited otherwise, it applies at the next Listen from the tray icon, or
+# `systemctl --user reload voicy`. A mistake stops voicy from listening, and
+# is reported with its line.
 #
 # Each line of voicy's log (journalctl --user -u voicy -f) ends with what each
 # step took after you stopped speaking, e.g.

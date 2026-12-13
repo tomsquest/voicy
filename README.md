@@ -52,13 +52,7 @@ The first run downloads libvosk and the French model (about 50 MB) into
 ## Run
 
 ```bash
-cargo run --release                          # microphone and tray icon; Ctrl+C quits
-cargo run --release -- --no-tray             # no tray icon
-cargo run --release -- --no-switch           # only print the app asked for: no switch, no notification
-cargo run --release -- --switch firefox      # switch once, as if "go firefox" was said
-cargo run --release -- --save segments       # keep each segment as a WAV
-cargo run --release -- --no-filter           # decode every segment, even long ones
-cargo run --release -- segments/*.wav        # 16 kHz mono WAVs, same pipeline
+cargo run --release              # microphone and tray icon; Ctrl+C quits
 cargo run --release -- --help
 ```
 
@@ -70,6 +64,11 @@ confidence threshold, how voicy listens (microphone buffer, end silence,
 filter), the notification, and each command, with the names it
 answers to and the app it switches to. Names must be words of the model's vocabulary: voicy warns
 about the others, which it can't hear.
+
+`voicy config` opens it in `$VISUAL` or `$EDITOR`, then checks it: a
+mistake, or a name the model doesn't know, and it offers to edit it again.
+Then it has voicy's service read it again, as `systemctl --user reload
+voicy` does (SIGHUP; a voicy run from a terminal quits on SIGHUP, as usual).
 
 ## Develop
 

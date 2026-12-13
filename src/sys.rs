@@ -1,6 +1,7 @@
 //! Small helpers over the system: XDG directories, files, child processes.
 
 use std::fmt::Display;
+use std::io::{BufRead as _, Write as _};
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -63,4 +64,24 @@ pub fn spawn(command: &mut Command) -> Result<(), String> {
         _ => {}
     });
     Ok(())
+}
+
+/// Asks a yes or no question on the terminal; Enter answers `default`, and
+/// no terminal (end of input) answers no.
+pub fn ask(question: &str, default: bool) -> Result<bool, String> {
+    print!("{question} {} ", if default { "[Y/n]" } else { "[y/N]" });
+    std::io::stdout().flush().map_err(|e| e.to_string())?;
+    let mut answer = String::new();
+    let read = std::io::stdin()
+        .lock()
+        .read_line(&mut answer)
+        .map_err(|e| e.to_string())?;
+    if read == 0 {
+        println!();
+        return Ok(false);
+    }
+    Ok(match answer.trim() {
+        "" => default,
+        answer => matches!(answer.to_lowercase().as_str(), "y" | "yes"),
+    })
 }

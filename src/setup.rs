@@ -3,7 +3,6 @@
 //! Copies the binary to ~/.local/bin, and installs a systemd user service
 //! started with the graphical session. Nothing needs root.
 
-use std::io::{BufRead as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -21,6 +20,7 @@ After=graphical-session.target
 
 [Service]
 ExecStart={}
+ExecReload=kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=5
 
@@ -104,7 +104,7 @@ pub fn run(&Options { remove, yes }: &Options) -> Result<(), String> {
         )
     };
     println!("{plan}");
-    if !yes && !confirmed()? {
+    if !yes && !sys::ask("Go on?", false)? {
         println!("Nothing done.");
         return Ok(());
     }
@@ -134,15 +134,14 @@ pub fn run(&Options { remove, yes }: &Options) -> Result<(), String> {
     Ok(())
 }
 
-fn confirmed() -> Result<bool, String> {
-    print!("Go on? [y/N] ");
-    std::io::stdout().flush().map_err(|e| e.to_string())?;
-    let mut answer = String::new();
-    std::io::stdin()
-        .lock()
-        .read_line(&mut answer)
-        .map_err(|e| e.to_string())?;
-    Ok(matches!(answer.trim(), "y" | "Y" | "yes"))
+/// Has the service, if it runs, read the config again; returns whether it
+/// runs. A unit without `ExecReload` (older voicy) restarts instead.
+pub fn reload() -> Result<bool, String> {
+    let active = systemctl(&["--quiet", "is-active", SERVICE]).is_ok();
+    if active {
+        systemctl(&["try-reload-or-restart", SERVICE])?;
+    }
+    Ok(active)
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
@@ -175,6 +174,7 @@ mod tests {
     fn the_unit_starts_the_binary_with_the_session() {
         let unit = unit(Path::new("/home/me/.local/bin/voicy"));
         assert!(unit.contains("\nExecStart=/home/me/.local/bin/voicy\n"));
+        assert!(unit.contains("\nExecReload=kill -HUP $MAINPID\n"));
         assert!(unit.contains("\nWantedBy=graphical-session.target\n"));
         assert!(unit.contains("\nPartOf=graphical-session.target\n"));
     }

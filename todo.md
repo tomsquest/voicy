@@ -21,9 +21,6 @@ Open ideas, not a plan. Delete an item once done or dropped.
 ## Setup and CLI
 
 - [ ] `voicy doctor`: check the microphone (present, allowed), libvosk and the model (curl, unzip), the config (valid, names in the model's vocabulary), KWin scripting and kstart, the notification server or plasmashell OSD, the systemd service (installed, running)
-- [ ] `voicy config`: open the config in the user's editor, writing the default one first if there is none
-- [ ] Review the CLI options now that settings live in the config: `--switch NAME`, `--save`, `--no-filter`, `--no-switch`, file mode; drop the useless ones
-- [ ] Reload the config without Stop/Listen
 
 ## Vocabulary
 

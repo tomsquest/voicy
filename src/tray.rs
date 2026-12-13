@@ -7,30 +7,65 @@
 //! quits. Built on ksni, which runs on zbus 5: move voicy to zbus 6 once ksni
 //! does, so that the binary keeps a single D-Bus library.
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Sender;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use ksni::blocking::TrayMethods as _;
 use ksni::menu::{MenuItem, StandardItem};
 
 use crate::sys;
 
-/// What the tray asks of the main loop.
+/// What the tray, Ctrl+C or SIGHUP ask of the main loop.
 pub enum Request {
     Listen,
     Stop,
+    /// Listen again, with the config read again, if listening.
+    Reload,
     Quit,
+}
+
+/// Requests to the main loop. One other than Listen waiting ends the
+/// listening session.
+#[derive(Clone, Default)]
+pub struct Requests(Arc<(Mutex<VecDeque<Request>>, Condvar)>);
+
+impl Requests {
+    pub fn send(&self, request: Request) {
+        let (queue, sent) = &*self.0;
+        lock(queue).push_back(request);
+        sent.notify_one();
+    }
+
+    pub fn interrupting(&self) -> bool {
+        lock(&self.0.0)
+            .iter()
+            .any(|request| !matches!(request, Request::Listen))
+    }
+
+    pub fn take(&self) -> Vec<Request> {
+        lock(&self.0.0).drain(..).collect()
+    }
+
+    pub fn wait(&self) -> Vec<Request> {
+        let (queue, sent) = &*self.0;
+        sent.wait_while(lock(queue), |queue| queue.is_empty())
+            .unwrap_or_else(PoisonError::into_inner)
+            .drain(..)
+            .collect()
+    }
+}
+
+/// Poisoned or not: the queue stays usable.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 pub struct Tray {
     /// Shown, and set by the main loop: true while it listens.
     pub listening: bool,
-    requests: Sender<Request>,
-    /// Ends the listening loop at once, for Stop and Quit.
-    interrupt: Arc<AtomicBool>,
+    requests: Requests,
     config: PathBuf,
     icons: Icons,
 }
@@ -76,15 +111,10 @@ fn fnv1a(text: &str) -> u32 {
 }
 
 /// Shows the tray icon, or says why it can't.
-pub fn spawn(
-    requests: Sender<Request>,
-    interrupt: Arc<AtomicBool>,
-    config: PathBuf,
-) -> Result<Handle, String> {
+pub fn spawn(requests: Requests, config: PathBuf) -> Result<Handle, String> {
     Tray {
         listening: false,
         requests,
-        interrupt,
         config,
         icons: write_icons()?,
     }
@@ -93,15 +123,8 @@ pub fn spawn(
 }
 
 impl Tray {
-    fn request(&self, request: Request) {
-        if !matches!(request, Request::Listen) {
-            self.interrupt.store(true, Ordering::Relaxed);
-        }
-        let _ = self.requests.send(request); // the main loop may be gone
-    }
-
     fn toggle(&self) {
-        self.request(if self.listening {
+        self.requests.send(if self.listening {
             Request::Stop
         } else {
             Request::Listen
@@ -152,7 +175,7 @@ impl ksni::Tray for Tray {
             item("Open config", "document-edit", |tray| tray.open_config()),
             MenuItem::Separator,
             item("Quit", "application-exit", |tray| {
-                tray.request(Request::Quit);
+                tray.requests.send(Request::Quit);
             }),
         ]
     }

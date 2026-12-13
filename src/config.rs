@@ -112,12 +112,18 @@ impl Config {
         sys::xdg_dir("XDG_CONFIG_HOME", ".config").join("voicy/config.toml")
     }
 
-    /// Reads the config, writing the default one first if there is none.
-    pub fn load(path: &Path) -> Result<Self, String> {
+    /// Writes the default config at `path`, if there is none.
+    pub fn create(path: &Path) -> Result<(), String> {
         if !path.exists() {
             sys::write(path, DEFAULT)?;
             eprintln!("wrote the default config to {}", path.display());
         }
+        Ok(())
+    }
+
+    /// Reads the config, writing the default one first if there is none.
+    pub fn load(path: &Path) -> Result<Self, String> {
+        Self::create(path)?;
         let text = std::fs::read_to_string(path).map_err(sys::at(path))?;
         Self::parse(&text).map_err(sys::at(path))
     }
@@ -180,15 +186,6 @@ impl Config {
             .collect()
     }
 
-    /// The command answering to `name`, said without the prefix, and its index.
-    pub fn command_named(&self, name: &str) -> Option<(usize, &Command)> {
-        let name = words(name);
-        self.commands
-            .iter()
-            .enumerate()
-            .find(|(_, command)| command.say.iter().any(|said| words(said) == name))
-    }
-
     /// Whether `heard` starts with the prefix: a command was asked for.
     pub fn has_prefix(&self, heard: &str) -> bool {
         let (heard, prefix) = (words(heard), words(&self.prefix));
@@ -224,12 +221,7 @@ mod tests {
         let phrases = config.phrases();
         assert!(phrases.contains(&("go code".into(), 4)));
         assert!(phrases.contains(&("go intel li j".into(), 4)));
-        assert_eq!(
-            config.command_named("Code").unwrap().1.switch,
-            "jetbrains-idea"
-        );
-        assert!(config.command_named("go code").is_none());
-        assert_eq!(config.command_named("claude").unwrap().0, 0);
+        assert_eq!(config.commands[4].switch, "jetbrains-idea");
         assert!(config.has_prefix("go [unk]") && config.has_prefix("Go"));
         assert!(!config.has_prefix("gone") && !config.has_prefix(""));
         assert_eq!(config.listen.end_silence, Duration::from_millis(300));
