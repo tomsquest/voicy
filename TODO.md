@@ -2,6 +2,11 @@
 
 Open ideas, not a plan. Delete an item once done or dropped.
 
+## TODO
+
+- [ ] Single instance mode: when running `voicy` again, what we should do?
+- [ ] Bundle the Vosk model (vendoring) to not lose it? Can it be inlined in the binary? Or as a github release, a file in the repository?
+
 ## Speed
 
 - [ ] Streaming decode: feed Vosk frame by frame while the user speaks, instead of after the end of speech
