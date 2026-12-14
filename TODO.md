@@ -26,7 +26,7 @@ Open ideas, not a plan. Delete an item once done or dropped.
 
 - [ ] Help add a command (`voicy learn`? name to choose): listen with the full vocabulary, show the words heard and whether each is in the model's vocabulary, maybe write the command into the config
 - [ ] Try "go intel li j" / "go intel i j" for IntelliJ
-- [ ] Names the model doesn't know (Gchat: "go chat"?): try phonetic spellings first
+- [ ] Names the model doesn't know (Gchat: "g tchat", "tchat", "g chatte", "chatte" in the default config?): try phonetic spellings first
   - Multilingual models, custom vocabulary or training: probably overkill
 - [ ] Relax "go" for names that never fire by mistake
 - [ ] Several prefixes, e.g. "go" / "va", "ouvre" / "ouvrir" / "open": a list in the config
@@ -41,7 +41,7 @@ Open ideas, not a plan. Delete an item once done or dropped.
 
 ## Actions
 
-- [ ] Open a URL: "go github", "go google", "go gchat"; maybe switch to an open tab first
+- [ ] Open a URL: switch to its tab when the browser already has it open, rather than open another
 - [ ] `layout <name>`: arrange windows
 - [ ] Run a command
 

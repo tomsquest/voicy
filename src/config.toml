@@ -1,7 +1,7 @@
 # voicy's config: every option is described here, with its default.
 #
 # voicy listens all the time. Say the prefix, then a command's name, e.g.
-# "go firefox", and it switches to that app.
+# "go firefox", and it switches to that app, or opens a web page.
 #
 # Edit it with `voicy config`, which checks it and has voicy read it again.
 # Edited otherwise, it applies at the next Listen from the tray icon, or
@@ -44,9 +44,10 @@ max_speech_ms = 2000
 min_gap_ms = 500
 
 # What voicy shows on a command: the action, e.g. "Switch to Firefox", with
-# the app's icon. On a command almost heard, it asks instead: "Switch to
-# Claude?" when it is too unsure (min_confidence), "Which app?" when it heard
-# the prefix but no name it knows.
+# the app's icon, or "Open github.com", with the browser's. On a command
+# almost heard, it asks instead: "Switch to Claude?" when it is too unsure
+# (min_confidence), "Which one?" when it heard the prefix but no name it
+# knows.
 [notification]
 # true or false.
 enabled = true
@@ -81,14 +82,20 @@ record_dir = ""
 #   about a name it can't hear. A name may be several words, to spell one the
 #   model doesn't know (see IntelliJ, below). A name in two commands is an
 #   error.
+# - switch, or open: what the command does, one of the two.
 # - switch: the app, by its desktop file id, the name of its .desktop file
 #   without ".desktop" (found in the applications folder of the XDG data
 #   dirs: ~/.local/share/applications, /usr/share/applications, Flatpak's...).
 #   voicy raises the app's most recent window; when the app is already in
 #   front, the next of its windows; with no window, it launches the app. The
 #   notification shows the desktop file's Name and Icon.
-# - class: optional. The app's window class, when it is neither the desktop
-#   id nor the desktop file's StartupWMClass, so that voicy finds its windows.
+# - class: optional, with switch only. The app's window class, when it is
+#   neither the desktop id nor the desktop file's StartupWMClass, so that
+#   voicy finds its windows.
+# - open: a web page, by its URL, http:// or https:// only. voicy brings the
+#   default browser (xdg-settings get default-web-browser) to the front, and
+#   has it open the page, as a link from another app; with no browser
+#   running, it starts one.
 
 [[command]]
 say = ["claude"]
@@ -110,3 +117,12 @@ switch = "com.mitchellh.ghostty"
 # "intellij" isn't in the model's vocabulary: spelled with words that are.
 say = ["code", "intel li j", "intel i j"]
 switch = "jetbrains-idea"
+
+[[command]]
+say = ["github"]
+open = "https://github.com"
+
+[[command]]
+# "gchat" isn't in the model's vocabulary either.
+say = ["g tchat", "tchat", "g chatte", "chatte"]
+open = "https://chat.google.com"

@@ -4,6 +4,7 @@ mod audio;
 mod config;
 mod edit;
 mod notify;
+mod open;
 mod record;
 mod segmenter;
 mod setup;
@@ -16,7 +17,7 @@ use std::io::IsTerminal as _;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use config::Config;
+use config::{Action, Config};
 use notify::Notifier;
 use record::Recorder;
 use segmenter::{Frame, Segment, Segmenter};
@@ -221,10 +222,12 @@ fn after(listening: bool, requests: impl IntoIterator<Item = Request>) -> Option
 /// loads the config and Vosk, and frees them when done.
 fn listen(config: &Path, bus: &Connection, requests: &tray::Requests) -> Result<(), String> {
     let config = Config::load(config)?;
+    let opener = open::Opener::new(&config);
     let respond = Respond {
         config: &config,
         switcher: Some(switch::Switcher::new(bus.clone())?),
-        notifier: Notifier::new(&config, bus),
+        notifier: Notifier::new(&config, bus, opener.browser.as_deref()),
+        opener,
     };
     let mut ears = Ears::new(respond)?;
     let (_stream, name, lag, frames) =
@@ -332,11 +335,12 @@ struct Respond<'a> {
     /// None in tests: only says what it would do.
     switcher: Option<switch::Switcher>,
     notifier: Option<Notifier>,
+    opener: open::Opener,
 }
 
 impl Respond<'_> {
-    /// Notifies what was heard, and switches if it was a command. Adds the
-    /// time each took to `steps`.
+    /// Notifies what was heard, and acts if it was a command. Adds the time
+    /// each took to `steps`.
     fn to(&self, decision: &vosk::Decision, steps: &mut Steps) -> Outcome<'_> {
         let config = self.config;
         let Some(i) = decision.command else {
@@ -351,15 +355,17 @@ impl Respond<'_> {
             return Outcome::Unsure(command.name());
         }
         self.notify(steps, |notifier| notifier.done(i));
-        let switched = match &self.switcher {
-            Some(switcher) => steps
-                .time("switch", || {
-                    switcher.switch(&command.switch, command.class.as_deref())
-                })
-                .map_err(|message| format!("switching to {}: {message}", command.switch)),
-            None => Ok(()),
+        let done = match (&self.switcher, &command.action) {
+            (Some(switcher), Action::Switch { app, class }) => {
+                steps.time("switch", || switcher.switch(app, class.as_deref()))
+            }
+            (Some(switcher), Action::Open(url)) => {
+                steps.time("open", || self.opener.open(url, switcher))
+            }
+            (None, _) => Ok(()),
         };
-        Outcome::Action(command.name(), switched)
+        let done = done.map_err(|message| format!("{}: {message}", command.action));
+        Outcome::Action(command, done)
     }
 
     fn notify(&self, steps: &mut Steps, show: impl FnOnce(&Notifier)) {
@@ -369,13 +375,13 @@ impl Respond<'_> {
     }
 }
 
-/// What voicy did with what it heard; each holds the command's name.
+/// What voicy did with what it heard.
 enum Outcome<'a> {
     Nothing,
-    /// A command, heard too unsure.
+    /// A command's name, heard too unsure.
     Unsure(&'a str),
-    /// A command, and whether its switch worked.
-    Action(&'a str, Result<(), String>),
+    /// A command, and whether its action worked.
+    Action(&'a config::Command, Result<(), String>),
 }
 
 impl Outcome<'_> {
@@ -394,7 +400,9 @@ impl std::fmt::Display for Outcome<'_> {
         match self {
             Self::Nothing => write!(f, "no action"),
             Self::Unsure(name) => write!(f, "{name}?  ignored: low confidence"),
-            Self::Action(name, _) => write!(f, "ACTION {name}"),
+            Self::Action(command, _) => {
+                write!(f, "ACTION {} ({})", command.name(), command.action)
+            }
         }
     }
 }
@@ -542,6 +550,7 @@ mod tests {
             config: &config,
             switcher: None,
             notifier: None,
+            opener: open::Opener::default(),
         };
         let mut ears = Ears::new(respond).unwrap();
         for (name, expected) in RECORDINGS {

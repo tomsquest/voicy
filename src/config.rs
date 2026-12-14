@@ -124,14 +124,78 @@ pub enum NotificationKind {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "RawCommand")]
 pub struct Command {
     /// The names it answers to, each said after the prefix.
     pub say: Vec<String>,
-    /// Desktop file id of the app to switch to.
-    pub switch: String,
-    /// Window class, when neither the desktop id nor its `StartupWMClass` matches.
-    pub class: Option<String>,
+    pub action: Action,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Action {
+    Switch {
+        /// Desktop file id of the app.
+        app: String,
+        /// Window class, when neither the desktop id nor its `StartupWMClass` matches.
+        class: Option<String>,
+    },
+    /// An http(s) URL, for the default browser.
+    Open(String),
+}
+
+/// A `[[command]]` as written: [`Command`] checks it has one action.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCommand {
+    say: Vec<String>,
+    switch: Option<String>,
+    open: Option<String>,
+    class: Option<String>,
+}
+
+impl TryFrom<RawCommand> for Command {
+    type Error = String;
+
+    fn try_from(raw: RawCommand) -> Result<Self, String> {
+        let action = match (raw.switch, raw.open) {
+            (Some(app), None) => Action::Switch {
+                app,
+                class: raw.class,
+            },
+            (None, Some(url)) => {
+                if raw.class.is_some() {
+                    return Err("class only goes with switch".into());
+                }
+                // xdg-open would open anything else too: a file, a command's scheme.
+                if host(&url).is_none() {
+                    return Err(format!("open: \"{url}\" isn't an http(s) URL"));
+                }
+                Action::Open(url)
+            }
+            (Some(_), Some(_)) => return Err("switch or open, not both".into()),
+            (None, None) => return Err("no switch or open".into()),
+        };
+        Ok(Self {
+            say: raw.say,
+            action,
+        })
+    }
+}
+
+/// The host of an http(s) URL, without its user: `github.com` for
+/// `https://me@github.com/a`; None for another URL, or one with a space.
+pub fn host(url: &str) -> Option<&str> {
+    let rest = ["https://", "http://"].iter().find_map(|scheme| {
+        let start = url.get(..scheme.len())?;
+        start
+            .eq_ignore_ascii_case(scheme)
+            .then(|| &url[scheme.len()..])
+    })?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    (!host.is_empty() && !url.contains(char::is_whitespace)).then_some(host)
 }
 
 impl Config {
@@ -196,8 +260,8 @@ impl Config {
         for command in &config.commands {
             if command.say.iter().all(|name| name.trim().is_empty()) {
                 return Err(format!(
-                    "the command for {} has nothing to say",
-                    command.switch
+                    "the command to {} has nothing to say",
+                    command.action
                 ));
             }
         }
@@ -236,6 +300,16 @@ impl Command {
     }
 }
 
+/// For the log: `switch to firefox`, `open https://github.com`.
+impl std::fmt::Display for Action {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Switch { app, .. } => write!(f, "switch to {app}"),
+            Self::Open(url) => write!(f, "open {url}"),
+        }
+    }
+}
+
 /// Lower case, single spaces: how Vosk writes what it heard.
 fn words(text: &str) -> String {
     text.split_whitespace()
@@ -255,7 +329,19 @@ mod tests {
         let phrases = config.phrases();
         assert!(phrases.contains(&("go code".into(), 4)));
         assert!(phrases.contains(&("go intel li j".into(), 4)));
-        assert_eq!(config.commands[4].switch, "jetbrains-idea");
+        assert_eq!(
+            config.commands[4].action,
+            Action::Switch {
+                app: "jetbrains-idea".into(),
+                class: None
+            }
+        );
+        assert!(phrases.contains(&("go g tchat".into(), 6)));
+        assert!(phrases.contains(&("go g chatte".into(), 6)));
+        assert_eq!(
+            config.commands[5].action,
+            Action::Open("https://github.com".into())
+        );
         assert!(config.has_prefix("go [unk]") && config.has_prefix("Go"));
         assert!(!config.has_prefix("gone") && !config.has_prefix(""));
         assert_eq!(config.listen.end_silence, Duration::from_millis(300));
@@ -303,7 +389,53 @@ mod tests {
         )
         .unwrap();
         assert_eq!(config.phrases(), [("go visual code".to_string(), 0)]);
-        assert_eq!(config.commands[0].class.as_deref(), Some("Code"));
+        assert_eq!(
+            config.commands[0].action,
+            Action::Switch {
+                app: "code".into(),
+                class: Some("Code".into())
+            }
+        );
+    }
+
+    fn command(lines: &str) -> Result<Config, String> {
+        Config::parse(&format!(
+            "prefix = \"go\"\nmin_confidence = 0.6\n[[command]]\nsay = [\"a\"]\n{lines}"
+        ))
+    }
+
+    #[test]
+    fn a_command_opens_a_url() {
+        let config = command("open = \"https://github.com\"\n").unwrap();
+        let action = &config.commands[0].action;
+        assert_eq!(action, &Action::Open("https://github.com".into()));
+        assert_eq!(action.to_string(), "open https://github.com");
+        assert!(command("open = \"http://localhost:8080/a?b#c\"\n").is_ok());
+        assert!(command("open = \"HTTPS://GitHub.com\"\n").is_ok());
+    }
+
+    #[test]
+    fn a_command_does_one_thing() {
+        for (lines, error) in [
+            ("", "no switch or open"),
+            (
+                "switch = \"firefox\"\nopen = \"https://github.com\"\n",
+                "switch or open, not both",
+            ),
+            (
+                "open = \"https://github.com\"\nclass = \"x\"\n",
+                "class only goes with switch",
+            ),
+            ("open = \"file:///etc/passwd\"\n", "isn't an http(s) URL"),
+            ("open = \"github.com\"\n", "isn't an http(s) URL"),
+            ("open = \"https://\"\n", "isn't an http(s) URL"),
+            ("open = \"https://a b\"\n", "isn't an http(s) URL"),
+        ] {
+            let message = command(lines).unwrap_err();
+            assert!(message.contains(error), "{lines}: {message}");
+            // On the command's line, as TOML's own errors.
+            assert!(message.contains("line 3"), "{lines}: {message}");
+        }
     }
 
     #[test]

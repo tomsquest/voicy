@@ -57,6 +57,16 @@ impl Switcher {
     /// windows are those of the desktop id, or of `class`, by default the
     /// desktop file's `StartupWMClass`.
     pub fn switch(&self, desktop_id: &str, class: Option<&str>) -> Result<(), String> {
+        self.run(desktop_id, class, true)
+    }
+
+    /// Raises the app's most recent window, if it has one; nothing else.
+    pub fn raise(&self, desktop_id: &str) -> Result<(), String> {
+        self.run(desktop_id, None, false)
+    }
+
+    /// `switching`: cycle the app's windows, or launch it; else only raise.
+    fn run(&self, desktop_id: &str, class: Option<&str>, switching: bool) -> Result<(), String> {
         let name = script_name(desktop_id);
         let me = self.connection.unique_name().ok_or("no D-Bus name")?;
         let wm_class =
@@ -64,7 +74,7 @@ impl Switcher {
         let class = class.or(wm_class.as_deref()).unwrap_or(desktop_id);
         let path = self.scripts.join(format!("{name}.js"));
         let temp = path.with_extension("js.tmp");
-        std::fs::write(&temp, script(&name, desktop_id, class, me.as_str()))
+        std::fs::write(&temp, script(&name, desktop_id, class, me.as_str(), switching))
             .and_then(|()| std::fs::rename(&temp, &path)) // KWin may be reading the last one
             .map_err(sys::at(&path))?;
         let path = path.to_str().ok_or("XDG_RUNTIME_DIR isn't UTF-8")?;
@@ -123,7 +133,8 @@ fn script_name(desktop_id: &str) -> String {
 }
 
 /// The one-shot KWin script for one app. `voicy` is voicy's D-Bus name.
-fn script(name: &str, desktop_id: &str, wm_class: &str, voicy: &str) -> String {
+/// Without `switching`, it only raises the app's most recent window.
+fn script(name: &str, desktop_id: &str, wm_class: &str, voicy: &str, switching: bool) -> String {
     let js = |s: &str| serde_json::Value::from(s).to_string();
     let (name, id, class, voicy) = (js(name), js(desktop_id), js(wm_class), js(voicy));
     format!(
@@ -134,11 +145,14 @@ callDBus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript",
 const windows = Array.from(workspace.stackingOrder).filter(
     (w) => w.normalWindow && (w.desktopFileName === {id} || w.resourceClass === {class}),
 );
+const switching = {switching};
 if (windows.length === 0) {{
-    callDBus({voicy}, "{OBJECT}", "{INTERFACE}", "Launch", {id});
+    if (switching) {{
+        callDBus({voicy}, "{OBJECT}", "{INTERFACE}", "Launch", {id});
+    }}
 }} else {{
     // Already in the app: cycle, by raising the window at the bottom.
-    const inApp = windows.includes(workspace.activeWindow);
+    const inApp = switching && windows.includes(workspace.activeWindow);
     workspace.activeWindow = inApp ? windows[0] : windows[windows.length - 1];
 }}
 "#
@@ -215,11 +229,14 @@ mod tests {
 
     #[test]
     fn script_quotes_what_it_is_given() {
-        let js = script("voicy-x", r#"a"b"#, "github", ":1.42");
+        let js = script("voicy-x", r#"a"b"#, "github", ":1.42", true);
         assert!(js.contains(r#"w.desktopFileName === "a\"b""#));
         assert!(js.contains(r#"w.resourceClass === "github""#));
         assert!(js.contains(
             r#"callDBus(":1.42", "/org/voicy", "org.voicy.Launcher", "Launch", "a\"b")"#
         ));
+        assert!(js.contains("const switching = true;"));
+        // Raising only: kde-open starts the browser if needed, not KWin.
+        assert!(script("voicy-x", "x", "x", ":1.42", false).contains("const switching = false;"));
     }
 }

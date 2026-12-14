@@ -1,7 +1,7 @@
 # voicy
 
 Say "go claude", switch to Claude. Voicy listens all the time and switches to
-the app each command asks for, on KDE Plasma 6.
+the app each command asks for, or opens a web page, on KDE Plasma 6.
 
 ```
 microphone (cpal) -> earshot VAD -> segments -> filter -> Vosk, the config's phrases -> KWin
@@ -18,6 +18,8 @@ microphone (cpal) -> earshot VAD -> segments -> filter -> Vosk, the config's phr
   raises the app's most recent window, or cycles its windows when one is
   already active. With no window, the script calls voicy back, and voicy has
   Plasma launch the app (`kstart --application`), in a scope of its own.
+- **Opening**: a command may open a URL instead, "go github": voicy raises
+  the default browser's most recent window, and `kde-open` opens the page.
 - **Notification**: what the command does, "Switch to Firefox", in Plasma's
   on-screen display or a desktop notification; a question when a command
   was almost heard.
@@ -62,7 +64,7 @@ cargo run --release -- --help
 [src/config.toml](src/config.toml), which documents it: the prefix, the
 confidence threshold, how voicy listens (microphone buffer, end silence,
 filter), the notification, and each command, with the names it
-answers to and the app it switches to. Names must be words of the model's vocabulary: voicy warns
+answers to and the app it switches to, or the URL it opens. Names must be words of the model's vocabulary: voicy warns
 about the others, which it can't hear.
 
 `voicy config` opens it in `$VISUAL` or `$EDITOR`, then checks it: a
