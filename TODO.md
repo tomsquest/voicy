@@ -25,6 +25,8 @@ Open ideas, not a plan. Delete an item once done or dropped.
 
 ## Setup and CLI
 
+- [ ] A named `microphone` shows as `cpal-pulseaudio-<pid>` in the volume mixers, and its volume isn't restored: name it "voicy", with its icon, once cpal can (RustAudio/cpal#1409, `PulseAudioHost::with_application`)
+- [ ] A named `microphone` that goes away (unplugged) has PipeWire move voicy to the default one, a Bluetooth headset's too, which then leaves A2DP: stop listening instead (cpal reports no move: watch the sources?)
 - [ ] `voicy doctor`: check the microphone (present, allowed), libvosk and the model (curl, unzip), the config (valid, names in the model's vocabulary), KWin scripting and kstart, the notification server or plasmashell OSD, the systemd service (installed, running)
 
 ## Vocabulary

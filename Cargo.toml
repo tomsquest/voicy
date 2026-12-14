@@ -6,7 +6,9 @@ description = "Always-on voice app switcher: say \"go claude\", get Claude"
 publish = false
 
 [dependencies]
-cpal = "0.18"
+# pulseaudio (pure Rust; PipeWire speaks it too): ALSA can only open the default
+# source, not one by name.
+cpal = { version = "0.18", features = ["pulseaudio"] }
 earshot = "2"
 # Writes the diagnostic recordings, and reads the test ones.
 hound = "3.5"

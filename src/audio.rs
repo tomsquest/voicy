@@ -1,5 +1,6 @@
 //! 16 kHz mono frames, from the microphone.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -26,16 +27,23 @@ impl Lag {
     }
 }
 
-/// Opens the default microphone, asking for blocks of `buffer`. Returns the
-/// stream, which must be kept alive, the device's name, how late its audio
-/// comes, and its frames, which end once `stop` says so.
+/// Opens `microphone`, a `PulseAudio` source name, or the default one, asking
+/// for blocks of `buffer`. Returns the stream, which must be kept alive, the
+/// device's name, how late its audio comes, and its frames, which end once
+/// `stop` says so.
 pub fn microphone(
+    microphone: Option<&str>,
     stop: impl Fn() -> bool,
     buffer: Duration,
 ) -> Result<(cpal::Stream, String, Arc<Lag>, impl Iterator<Item = Frame>), String> {
-    let device = cpal::default_host()
-        .default_input_device()
-        .ok_or("no input device")?;
+    let device = match microphone {
+        // The pulseaudio feature makes PulseAudio the default host: keep ALSA's default.
+        None => cpal::host_from_id(cpal::HostId::Alsa)
+            .map_err(|e| e.to_string())?
+            .default_input_device()
+            .ok_or("no input device")?,
+        Some(source) => named_soon(source, &stop)?,
+    };
     let name = device
         .description()
         .map_or_else(|_| "default".into(), |d| d.name().to_string());
@@ -89,6 +97,47 @@ pub fn microphone(
         }
     });
     Ok((stream, name, lag, frames))
+}
+
+/// [`named`], tried for a few seconds: at login, a source may show up after voicy.
+fn named_soon(source: &str, stop: impl Fn() -> bool) -> Result<cpal::Device, String> {
+    let mut tries = 10;
+    loop {
+        match named(source) {
+            Err(_) if tries > 0 && !stop() => {
+                tries -= 1;
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            found => return found,
+        }
+    }
+}
+
+/// The `PulseAudio` source called `source`; the error lists the others.
+fn named(source: &str) -> Result<cpal::Device, String> {
+    let mut devices: Vec<_> = cpal::host_from_id(cpal::HostId::PulseAudio)
+        .and_then(|host| host.input_devices().map(Iterator::collect))
+        .map_err(|e| format!("microphone {source}: {e}"))?;
+    let id = |device: &cpal::Device| device.id().map(|id| id.id().to_string());
+    if let Some(i) = devices
+        .iter()
+        .position(|d| id(d).is_ok_and(|id| id == source))
+    {
+        return Ok(devices.swap_remove(i));
+    }
+    let mut others = String::new();
+    for device in &devices {
+        let Ok(id) = id(device) else { continue };
+        // A sink's monitor is a source too, but hears no one.
+        if !id.ends_with(".monitor") {
+            let name = device.description().map(|d| d.name().to_string());
+            let _ = write!(others, "\n  {id} ({})", name.unwrap_or_default());
+        }
+    }
+    if others.is_empty() {
+        others = " none".into();
+    }
+    Err(format!("no microphone {source}; there are:{others}"))
 }
 
 /// Samples in `duration`, at least one.

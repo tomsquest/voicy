@@ -62,7 +62,7 @@ cargo run --release -- --help
 
 `~/.config/voicy/config.toml`, written on first run from
 [src/config.toml](src/config.toml), which documents it: the prefix, the
-confidence threshold, how voicy listens (microphone buffer, end silence,
+confidence threshold, how voicy listens (which microphone, its buffer, end silence,
 filter), the notification, and each command, with the names it
 answers to and the app it switches to, or the URL it opens. Names must be words of the model's vocabulary: voicy warns
 about the others, which it can't hear.

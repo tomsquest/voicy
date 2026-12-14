@@ -26,6 +26,17 @@ min_confidence = 0.6
 # How voicy hears a command: what it waits for, and which speech it decodes.
 # All durations are in milliseconds.
 [listen]
+# The microphone voicy listens on, by its PulseAudio/PipeWire source name.
+# Empty: the system's default, the one the desktop's sound settings choose.
+# Name another to keep voicy off a Bluetooth headset's microphone: while an
+# app uses it, the headset leaves its high quality profile (A2DP) for the
+# phone one (HFP), and music sounds like a phone call. List the sources with
+#   pactl list short sources
+# e.g. "alsa_input.pci-0000_00_1f.3.analog-stereo", the laptop's own
+# microphone. voicy waits 10 s for a name it can't find, then stops, with
+# the list in its log: Listen, in the tray, tries again. If that microphone
+# goes away while voicy listens, PipeWire moves voicy to the default one.
+microphone = ""
 # The microphone hands its audio over in blocks this long: a block is only
 # heard once it is whole. Smaller reacts sooner, and wakes voicy more often:
 # 16 ms costs about 1% of one core more than 128 ms. From 1 to 1000.

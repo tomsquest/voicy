@@ -31,6 +31,10 @@ pub struct Config {
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Listen {
+    /// The `PulseAudio`/`PipeWire` source to listen on; `None` (empty) for the
+    /// system's default.
+    #[serde(deserialize_with = "name")]
+    pub microphone: Option<String>,
     /// The microphone hands audio over in blocks this long.
     #[serde(rename = "buffer_ms", deserialize_with = "millis")]
     pub buffer: Duration,
@@ -51,6 +55,7 @@ impl Default for Listen {
     fn default() -> Self {
         let ms = Duration::from_millis;
         Self {
+            microphone: None,
             buffer: ms(16),
             end_silence: ms(300),
             min_speech: ms(200),
@@ -93,11 +98,9 @@ pub struct Debug {
 
 /// A directory, `~/` expanded; `None` when empty.
 fn dir<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<PathBuf>, D::Error> {
-    let text = String::deserialize(deserializer)?;
-    let text = text.trim();
-    if text.is_empty() {
+    let Some(text) = name(deserializer)? else {
         return Ok(None);
-    }
+    };
     let Some(rest) = text.strip_prefix("~/") else {
         return Ok(Some(PathBuf::from(text)));
     };
@@ -106,6 +109,13 @@ fn dir<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<PathB
         return Err(serde::de::Error::custom("~/: HOME isn't set"));
     }
     Ok(Some(home.join(rest)))
+}
+
+/// A name, trimmed; `None` when empty.
+fn name<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    let text = text.trim();
+    Ok((!text.is_empty()).then(|| text.to_string()))
 }
 
 /// A whole number of milliseconds.
@@ -345,6 +355,7 @@ mod tests {
         assert!(config.has_prefix("go [unk]") && config.has_prefix("Go"));
         assert!(!config.has_prefix("gone") && !config.has_prefix(""));
         assert_eq!(config.listen.end_silence, Duration::from_millis(300));
+        assert_eq!(config.listen.microphone, None);
         assert!(config.notification.enabled);
         assert_eq!(config.debug.record_dir, None);
     }
@@ -370,13 +381,14 @@ mod tests {
     fn settings_are_optional() {
         let config = Config::parse(
             "prefix = \"go\"\nmin_confidence = 0.5\n\
-             [listen]\nend_silence_ms = 250\n\
+             [listen]\nend_silence_ms = 250\nmicrophone = \" alsa_input.pci \"\n\
              [notification]\ntype = \"freedesktop\"\n\
              [[command]]\nsay = [\"a\"]\nswitch = \"a\"\n",
         )
         .unwrap();
         assert_eq!(config.listen.end_silence, Duration::from_millis(250));
         assert_eq!(config.listen.buffer, Duration::from_millis(16));
+        assert_eq!(config.listen.microphone.as_deref(), Some("alsa_input.pci"));
         assert_eq!(config.notification.kind, NotificationKind::Freedesktop);
         assert_eq!(config.notification.duration, Duration::from_secs(1));
     }

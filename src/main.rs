@@ -230,8 +230,11 @@ fn listen(config: &Path, bus: &Connection, requests: &tray::Requests) -> Result<
         opener,
     };
     let mut ears = Ears::new(respond)?;
-    let (_stream, name, lag, frames) =
-        audio::microphone(|| requests.interrupting(), config.listen.buffer)?;
+    let (_stream, name, lag, frames) = audio::microphone(
+        config.listen.microphone.as_deref(),
+        || requests.interrupting(),
+        config.listen.buffer,
+    )?;
     eprintln!("listening on {name}");
 
     let (listening, cpu_at_start) = (Instant::now(), cpu_time());
