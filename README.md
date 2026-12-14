@@ -70,6 +70,20 @@ mistake, or a name the model doesn't know, and it offers to edit it again.
 Then it has voicy's service read it again, as `systemctl --user reload
 voicy` does (SIGHUP; a voicy run from a terminal quits on SIGHUP, as usual).
 
+## Replay a false positive
+
+To find out why a command fired by mistake, record what voicy decodes: in the
+config, set `record_dir` in `[debug]`, e.g. `"~/Dev/voicy/data/segments"`.
+Each segment voicy decodes is then saved as a WAV, with about 1 s before and
+after it, named after what voicy did:
+`20261213-163659.042_action_go-firefox_0.98.wav`. The log line gives the name. It
+records your speech: turn it off once done.
+
+To make a false positive a regression test, copy its WAV into
+`tests/recordings/`, and add it to `RECORDINGS` in `src/main.rs`, with
+`"-> no action"`. The test expects one segment per file: cut the context if
+it holds other speech.
+
 ## Develop
 
 Needs [rustup](https://rustup.rs), which installs the Rust version set in

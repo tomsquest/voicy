@@ -1249,6 +1249,7 @@ dependencies = [
  "earshot",
  "hound",
  "ksni",
+ "libc",
  "libloading",
  "serde",
  "serde_json",

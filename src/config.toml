@@ -61,6 +61,20 @@ type = "kde"
 # How long a "freedesktop" notification stays, in milliseconds. More than 0.
 duration_ms = 1000
 
+# Diagnostics, off by default.
+[debug]
+# Where voicy records the audio of each segment it decodes, with about 1 s
+# before and after it: one 16 kHz mono WAV each, named after the time and
+# what voicy did, e.g. 20261213-163659.042_action_go-firefox_0.98.wav, or
+# 20261213-163702.517_none_unk_0.42.wav. To replay a command fired by mistake,
+# and make it a test (see the README).
+# WARNING: this records your speech, and keeps it until you delete it: the
+# short utterances voicy decodes, which include words of your conversations.
+# Empty: off. Otherwise an absolute path, or one starting with ~/, e.g.
+# "~/Dev/voicy/data/segments": voicy runs as a service, so a relative path
+# would mean nothing.
+record_dir = ""
+
 # The commands, as many as you like, each in a [[command]] block:
 # - say: the names it answers to, said after the prefix: "go claude". Words of
 #   the French model's vocabulary only: voicy warns, when it starts listening,

@@ -18,6 +18,8 @@ const END: f32 = 0.35;
 const PREROLL_FRAMES: usize = 19;
 /// A segment this long ends even without silence.
 const MAX_FRAMES: u32 = 1875; // 30 s
+/// Frames in the longest segment, pre-roll included.
+pub const LONGEST: usize = PREROLL_FRAMES + MAX_FRAMES as usize;
 
 pub struct Segment {
     /// 16 kHz mono, with pre-roll and trailing silence.

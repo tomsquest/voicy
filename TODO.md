@@ -32,7 +32,6 @@ Open ideas, not a plan. Delete an item once done or dropped.
 - [ ] Several prefixes, e.g. "go" / "va", "ouvre" / "ouvrir" / "open": a list in the config
   - One confidence for all, or per prefix? Check each is in the model's vocabulary and doesn't fire by mistake
 - [ ] Tune the 0.6 confidence threshold on more recordings
-- [ ] Keep the audio of each action in `data/segments/`, to replay false positives ("go firefox", conf 0.98, while talking)
 - [ ] VAD thresholds in the config
 
 ## Models (research)

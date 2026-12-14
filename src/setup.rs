@@ -154,9 +154,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
 /// Copies the binary into place, through a temporary file: the old one may
 /// be running.
 fn install(from: &Path, to: &Path) -> Result<(), String> {
-    if let Some(dir) = to.parent() {
-        std::fs::create_dir_all(dir).map_err(sys::at(to))?;
-    }
+    sys::create_parent(to)?;
     let temp = to.with_extension("new");
     std::fs::copy(from, &temp).map_err(sys::at(to))?;
     std::fs::rename(&temp, to).map_err(sys::at(to))

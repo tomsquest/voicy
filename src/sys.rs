@@ -6,14 +6,16 @@ use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+/// `$HOME`.
+pub fn home() -> PathBuf {
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+}
+
 /// `$var`, or `~/fallback` when it isn't set: an XDG base directory.
 pub fn xdg_dir(var: &str, fallback: &str) -> PathBuf {
     std::env::var_os(var)
         .filter(|dir| !dir.is_empty())
-        .map_or_else(
-            || PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(fallback),
-            PathBuf::from,
-        )
+        .map_or_else(|| home().join(fallback), PathBuf::from)
 }
 
 /// `$XDG_RUNTIME_DIR/voicy`, created if needed.
@@ -29,11 +31,16 @@ pub fn at<E: Display>(path: &Path) -> impl Fn(E) -> String + '_ {
     move |e| format!("{}: {e}", path.display())
 }
 
+pub fn create_parent(path: &Path) -> Result<(), String> {
+    match path.parent() {
+        Some(dir) => std::fs::create_dir_all(dir).map_err(at(path)),
+        None => Ok(()),
+    }
+}
+
 /// Writes `text` to `path`, creating its directory if needed.
 pub fn write(path: &Path, text: &str) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(at(path))?;
-    }
+    create_parent(path)?;
     std::fs::write(path, text).map_err(at(path))
 }
 

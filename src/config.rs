@@ -20,6 +20,8 @@ pub struct Config {
     pub listen: Listen,
     #[serde(default)]
     pub notification: Notification,
+    #[serde(default)]
+    pub debug: Debug,
     #[serde(rename = "command")]
     pub commands: Vec<Command>,
 }
@@ -78,6 +80,32 @@ impl Default for Notification {
             duration: Duration::from_secs(1),
         }
     }
+}
+
+/// Diagnostics, off by default.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Debug {
+    /// Where each decoded segment is recorded; `None` (empty) for nowhere.
+    #[serde(deserialize_with = "dir")]
+    pub record_dir: Option<PathBuf>,
+}
+
+/// A directory, `~/` expanded; `None` when empty.
+fn dir<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<PathBuf>, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let Some(rest) = text.strip_prefix("~/") else {
+        return Ok(Some(PathBuf::from(text)));
+    };
+    let home = sys::home();
+    if home.as_os_str().is_empty() {
+        return Err(serde::de::Error::custom("~/: HOME isn't set"));
+    }
+    Ok(Some(home.join(rest)))
 }
 
 /// A whole number of milliseconds.
@@ -149,6 +177,12 @@ impl Config {
         if config.notification.duration.is_zero() {
             // The desktop would keep it: 0 means "never expire".
             return Err("notification.duration_ms: more than 0".into());
+        }
+        if let Some(dir) = &config.debug.record_dir
+            && !dir.is_absolute()
+        {
+            // voicy runs as a service, from no directory of the user's.
+            return Err("debug.record_dir: an absolute path, or one starting with ~/".into());
         }
         if !(0.0..=1.0).contains(&config.min_confidence) {
             return Err("min_confidence: from 0 to 1".into());
@@ -226,6 +260,24 @@ mod tests {
         assert!(!config.has_prefix("gone") && !config.has_prefix(""));
         assert_eq!(config.listen.end_silence, Duration::from_millis(300));
         assert!(config.notification.enabled);
+        assert_eq!(config.debug.record_dir, None);
+    }
+
+    #[test]
+    fn the_record_dir_expands_home() {
+        let dir = |line: &str| {
+            Config::parse(&format!(
+                "prefix = \"go\"\nmin_confidence = 0.5\n[debug]\n{line}\n\
+                 [[command]]\nsay = [\"a\"]\nswitch = \"a\"\n"
+            ))
+            .map(|config| config.debug.record_dir)
+        };
+        assert_eq!(dir("record_dir = \"\""), Ok(None));
+        assert_eq!(dir("record_dir = \"/tmp/a\""), Ok(Some("/tmp/a".into())));
+        assert_eq!(
+            dir("record_dir = \"~/data/segments\""),
+            Ok(Some(sys::home().join("data/segments")))
+        );
     }
 
     #[test]
@@ -273,6 +325,9 @@ mod tests {
             ),
             format!(
                 "prefix = \"go\"\nmin_confidence = 0.6\n[notification]\ntype = \"x\"\n{command}"
+            ),
+            format!(
+                "prefix = \"go\"\nmin_confidence = 0.6\n[debug]\nrecord_dir = \"x\"\n{command}"
             ),
         ];
         for text in bad {

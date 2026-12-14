@@ -4,6 +4,7 @@ mod audio;
 mod config;
 mod edit;
 mod notify;
+mod record;
 mod segmenter;
 mod setup;
 mod switch;
@@ -17,8 +18,9 @@ use std::time::{Duration, Instant};
 
 use config::Config;
 use notify::Notifier;
+use record::Recorder;
 use segmenter::{Frame, Segment, Segmenter};
-use signal_hook::consts::{SIGHUP, SIGINT};
+use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 use tray::Request;
 use zbus::Connection;
@@ -139,12 +141,14 @@ impl Stats {
     }
 }
 
-/// Listens until Quit, or Ctrl+C. SIGHUP reads the config again. Without the
-/// tray, voicy exits when listening ends on its own.
+/// Listens until Quit, Ctrl+C or SIGTERM. SIGHUP reads the config again.
+/// Without the tray, voicy exits when listening ends on its own.
 fn run(config: &Path) -> Result<(), String> {
     let requests = tray::Requests::default();
+    // SIGTERM, systemd's stop, quits as Quit does: the session ends cleanly,
+    // and the recordings it holds are written.
+    let mut signals = vec![SIGINT, SIGTERM];
     // From a terminal, SIGHUP means the terminal closed: voicy quits with it.
-    let mut signals = vec![SIGINT];
     if !std::io::stdin().is_terminal() {
         signals.push(SIGHUP);
     }
@@ -240,6 +244,7 @@ fn listen(config: &Path, bus: &Connection, requests: &tray::Requests) -> Result<
 /// Frames to commands: speech detection, segments, filter, Vosk, response.
 struct Ears<'a> {
     respond: Respond<'a>,
+    recorder: Option<Recorder>,
     vosk: vosk::Vosk,
     detector: earshot::Detector,
     segmenter: Segmenter,
@@ -259,8 +264,15 @@ impl<'a> Ears<'a> {
             started.elapsed().as_secs_f32(),
             vosk.phrase_count()
         );
+        let recorder = config.debug.record_dir.clone().and_then(|dir| {
+            Recorder::new(dir.clone())
+                .inspect(|_| eprintln!("recording each decoded segment into {}", dir.display()))
+                .inspect_err(|message| eprintln!("warning: not recording: {message}"))
+                .ok()
+        });
         Ok(Self {
             respond,
+            recorder,
             vosk,
             detector: earshot::Detector::default(),
             segmenter: Segmenter::new(config.listen.end_silence),
@@ -271,6 +283,9 @@ impl<'a> Ears<'a> {
     /// Takes the next frame, which came `lag` late from the microphone. At the
     /// end of a segment, responds to it, and returns what it did, for the log.
     fn hear(&mut self, frame: &Frame, lag: Duration) -> Option<String> {
+        if let Some(recorder) = &mut self.recorder {
+            recorder.push(frame);
+        }
         let speech_prob = self.detector.predict(&frame[..]).as_f32();
         let segment = self.segmenter.push(frame, speech_prob)?;
         let stats = &mut self.stats;
@@ -294,8 +309,18 @@ impl<'a> Ears<'a> {
             eprintln!("{message}");
         }
         stats.actions += u32::from(matches!(outcome, Outcome::Action(..)));
+        // After the response: recording never delays it.
+        let saving = self.recorder.as_mut().map_or_else(String::new, |recorder| {
+            let name = recorder.record(
+                &segment.samples,
+                outcome.label(),
+                &decision.heard,
+                decision.confidence,
+            );
+            format!("  saving {name}")
+        });
         Some(format!(
-            "{head}  -> {outcome}  (heard \"{}\", conf {:.2}){steps}",
+            "{head}  -> {outcome}  (heard \"{}\", conf {:.2}){steps}{saving}",
             decision.heard, decision.confidence
         ))
     }
@@ -351,6 +376,17 @@ enum Outcome<'a> {
     Unsure(&'a str),
     /// A command, and whether its switch worked.
     Action(&'a str, Result<(), String>),
+}
+
+impl Outcome<'_> {
+    /// For file names.
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Nothing => "none",
+            Self::Unsure(_) => "unsure",
+            Self::Action(..) => "action",
+        }
+    }
 }
 
 impl std::fmt::Display for Outcome<'_> {
@@ -412,13 +448,10 @@ fn cpu_time() -> Duration {
 /// Hands the memory freed by the last session back to the system: glibc
 /// keeps the heap the model used, about 110 MB, otherwise.
 fn release_memory() {
-    unsafe extern "C" {
-        /// glibc's; Linux builds of voicy link glibc, as cpal needs ALSA.
-        fn malloc_trim(pad: usize) -> std::ffi::c_int;
-    }
-    // SAFETY: malloc_trim only returns free heap pages to the system.
+    // SAFETY: malloc_trim only returns free heap pages to the system. glibc's:
+    // Linux builds of voicy link glibc, as cpal needs ALSA.
     unsafe {
-        malloc_trim(0);
+        libc::malloc_trim(0);
     }
 }
 
