@@ -10,7 +10,7 @@
 #
 # Each line of voicy's log (journalctl --user -u voicy -f) ends with what each
 # step took after you stopped speaking, e.g.
-#   mic 47 + silence 300 + decode 55 + notify 0 + switch 6 = 408 ms
+#   mic 43 + silence 48 + decode 7 + notify 0 + switch 4 = 102 ms
 # so that you can tune [listen] and see the difference.
 
 # Said before every name. Names alone fire on everyday speech; a prefix
@@ -41,17 +41,41 @@ microphone = ""
 # heard once it is whole. Smaller reacts sooner, and wakes voicy more often:
 # 16 ms costs about 1% of one core more than 128 ms. From 1 to 1000.
 buffer_ms = 16
-# The silence that ends a command: voicy decodes once you have been quiet
-# this long. Shorter reacts sooner, but may cut a command in two when you
-# pause in it ("go ... claude"); then neither half is a command. More than 0.
+# voicy makes the sound this many times louder before decoding it: said softly,
+# a command is heard with more confidence. Too much finds commands in
+# conversations, and distorts a loud voice. 1 changes nothing. More than 0.
+gain = 2.0
+# voicy decodes while you speak. With true, it obeys as soon as it hears the
+# same command twice, 32 ms apart, often before you finish its last word. The
+# fastest, for a few percent more of one core while you speak. A name that
+# starts like a longer word you say after the prefix may fire too soon. false:
+# voicy waits for early_silence_ms.
+while_speaking = true
+# The confidence that takes, from 0 to 1, when it is more than min_confidence:
+# half a word is easier to mistake than a whole one.
+while_speaking_confidence = 0.9
+# The short silence after a command not obeyed yet. Once it lasts this long, if
+# voicy heard exactly one command, with at least min_confidence, it obeys. If
+# not, it goes on listening: a pause in a command ("go ... claude") costs
+# nothing. A command whose words start another one's ("code", with "code
+# review") waits for end_silence_ms. Shorter reacts sooner, in steps of 16 ms.
+# More than 0; as long as end_silence_ms, and with while_speaking = false, voicy
+# waits for the end of what you say.
+early_silence_ms = 48
+# The silence that ends what you say: voicy then decides with all of it, if it
+# hasn't obeyed yet. Shorter may cut a command in two when you pause in it;
+# then neither half is a command. More than 0.
 end_silence_ms = 300
 # Only speech from min_speech_ms to max_speech_ms long is decoded: shorter is
-# a noise (a click, a cough), longer is conversation. min_speech_ms is at
-# most max_speech_ms.
+# a noise (a click, a cough), longer is conversation. A command said at the
+# start of a longer speech is obeyed all the same, before voicy knows how long
+# it lasts. min_speech_ms is at most max_speech_ms.
 min_speech_ms = 200
 max_speech_ms = 2000
 # ...and only after at least this much silence: commands aren't said in the
-# middle of a sentence.
+# middle of a sentence. A noise shorter than min_speech_ms doesn't break it.
+# Right after a command, another may follow sooner: once end_silence_ms has
+# passed.
 min_gap_ms = 500
 
 # What voicy shows on a command: the action, e.g. "Switch to Firefox", with

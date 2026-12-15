@@ -27,7 +27,7 @@ pub struct Config {
 }
 
 /// How voicy hears a command: the delays it adds, and the speech it decodes.
-/// In the file, each is a whole number of milliseconds, `<name>_ms`.
+/// In the file, each delay is a whole number of milliseconds, `<name>_ms`.
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Listen {
@@ -38,6 +38,15 @@ pub struct Listen {
     /// The microphone hands audio over in blocks this long.
     #[serde(rename = "buffer_ms", deserialize_with = "millis")]
     pub buffer: Duration,
+    /// How many times louder the sound is made before it is decoded.
+    pub gain: f32,
+    /// Whether a command is obeyed while the user still speaks...
+    pub while_speaking: bool,
+    /// ...and the confidence that takes.
+    pub while_speaking_confidence: f64,
+    /// The silence after which a command heard for sure is obeyed.
+    #[serde(rename = "early_silence_ms", deserialize_with = "millis")]
+    pub early_silence: Duration,
     /// The silence that ends a command.
     #[serde(rename = "end_silence_ms", deserialize_with = "millis")]
     pub end_silence: Duration,
@@ -57,6 +66,10 @@ impl Default for Listen {
         Self {
             microphone: None,
             buffer: ms(16),
+            gain: 2.0,
+            while_speaking: true,
+            while_speaking_confidence: 0.9,
+            early_silence: ms(48),
             end_silence: ms(300),
             min_speech: ms(200),
             max_speech: ms(2000),
@@ -242,6 +255,15 @@ impl Config {
         if !(1..=1000).contains(&listen.buffer.as_millis()) {
             return Err("listen.buffer_ms: from 1 to 1000".into());
         }
+        if !(0.0..=1.0).contains(&listen.while_speaking_confidence) {
+            return Err("listen.while_speaking_confidence: from 0 to 1".into());
+        }
+        if !(listen.gain > 0.0 && listen.gain.is_finite()) {
+            return Err("listen.gain: more than 0".into());
+        }
+        if listen.early_silence.is_zero() {
+            return Err("listen.early_silence_ms: more than 0".into());
+        }
         if listen.end_silence.is_zero() {
             return Err("listen.end_silence_ms: more than 0".into());
         }
@@ -297,9 +319,7 @@ impl Config {
     /// Whether `heard` starts with the prefix: a command was asked for.
     pub fn has_prefix(&self, heard: &str) -> bool {
         let (heard, prefix) = (words(heard), words(&self.prefix));
-        heard
-            .strip_prefix(&prefix)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+        starts_with_words(&heard, &prefix)
     }
 }
 
@@ -318,6 +338,12 @@ impl std::fmt::Display for Action {
             Self::Open(url) => write!(f, "open {url}"),
         }
     }
+}
+
+/// Whether `text` is `start`, or goes on with another word.
+pub fn starts_with_words(text: &str, start: &str) -> bool {
+    text.strip_prefix(start)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
 }
 
 /// Lower case, single spaces: how Vosk writes what it heard.
@@ -460,6 +486,7 @@ mod tests {
             format!("prefix = \"go\"\nmin_confidence = 0.6\ntypo = 1\n{command}"),
             format!("prefix = \"go\"\n{command}"),
             format!("prefix = \"go\"\nmin_confidence = 0.6\n[listen]\nbuffer_ms = 0\n{command}"),
+            format!("prefix = \"go\"\nmin_confidence = 0.6\n[listen]\ngain = 0\n{command}"),
             format!("prefix = \"go\"\nmin_confidence = 1.5\n{command}"),
             format!(
                 "prefix = \"go\"\nmin_confidence = 0.6\n[listen]\nmin_speech_ms = 900\nmax_speech_ms = 800\n{command}"

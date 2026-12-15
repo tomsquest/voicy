@@ -93,7 +93,7 @@ fn check(path: &Path) -> Check {
         }
     };
     // Vosk failing to load (offline, say) isn't the config's fault.
-    let problems = match vosk::Vosk::load(config.phrases()) {
+    let problems = match vosk::Vosk::load(config.phrases(), config.listen.gain) {
         Ok((_vosk, left_out)) => left_out,
         Err(message) => vec![format!("names not checked: {message}")],
     };

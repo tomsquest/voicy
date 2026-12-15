@@ -54,8 +54,8 @@ impl Recorder {
         self.send(done);
     }
 
-    /// Records `segment`, which ended on the last frame pushed, once the
-    /// audio after it came. Returns the file's name.
+    /// Records `segment`, as it is at the last frame pushed, once the audio
+    /// after it came. Returns the file's name.
     pub fn record(
         &mut self,
         segment: &[i16],

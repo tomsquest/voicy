@@ -8,9 +8,12 @@ microphone (cpal) -> earshot VAD -> segments -> filter -> Vosk, the config's phr
 ```
 
 - **earshot**: voice activity detection in pure Rust, 16 ms frames.
-- **Filter**: only speech of 0.2 to 2 s, after at least 0.5 s of silence,
-  is decoded. Conversation is longer, and is ignored. A command ends after
-  0.3 s of silence.
+- **Filter**: only speech of 0.2 to 2 s, after at least 0.5 s of silence
+  or right after a command, is decoded. Conversation is longer, and is ignored,
+  but for a command at its very start.
+- **Streaming**: Vosk decodes while you speak. voicy obeys as soon as it hears
+  the same command twice, often before its last word is over; or in the first
+  48 ms of quiet; or, at the latest, after 0.3 s of silence.
 - **Vosk** (French small model) can only answer one of the config's phrases,
   or `[unk]`. `libvosk` is loaded at run time; it and the model are downloaded
   into `~/.cache/voicy` on first run (curl and unzip).
@@ -25,9 +28,10 @@ microphone (cpal) -> earshot VAD -> segments -> filter -> Vosk, the config's phr
   was almost heard.
 
 Each line of the log ends with what each step took after the end of speech,
-e.g. `mic 45 + silence 300 + decode 50 + notify 0 + switch 5 = 400 ms`.
+e.g. `mic 43 + silence 48 + decode 6 + notify 0 + switch 4 = 101 ms`,
+with `silence 0` when it was obeyed while you spoke.
 
-Live, it uses about 0.2% of one core and 140 MB of RAM.
+Live, it uses 2 to 3% of one core while people talk around it, and 140 MB of RAM.
 
 **Tray icon**: a microphone cut out of a disc; a ring, barred in red, when
 voicy isn't listening. Left click starts or stops listening; the menu has
@@ -62,7 +66,7 @@ cargo run --release -- --help
 
 `~/.config/voicy/config.toml`, written on first run from
 [src/config.toml](src/config.toml), which documents it: the prefix, the
-confidence threshold, how voicy listens (which microphone, its buffer, end silence,
+confidence threshold, how voicy listens (which microphone, its buffer, silences,
 filter), the notification, and each command, with the names it
 answers to and the app it switches to, or the URL it opens. Names must be words of the model's vocabulary: voicy warns
 about the others, which it can't hear.

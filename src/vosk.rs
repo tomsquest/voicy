@@ -9,6 +9,7 @@ use std::process::Command;
 
 use libloading::Library;
 
+use crate::config::starts_with_words;
 use crate::segmenter::SAMPLE_RATE;
 use crate::sys;
 
@@ -24,6 +25,16 @@ pub struct Decision {
     pub heard: String,
     /// The lowest word confidence; 1 when no word was heard.
     pub confidence: f64,
+    /// Whether what was heard is the start of another command's phrase.
+    pub unfinished: bool,
+}
+
+impl Decision {
+    /// The command heard, when it is one whatever may be said next.
+    pub fn sure(&self, min_confidence: f64) -> Option<usize> {
+        self.command
+            .filter(|_| self.confidence >= min_confidence && !self.unfinished)
+    }
 }
 
 type Model = *mut c_void;
@@ -39,15 +50,19 @@ pub struct Vosk {
     model_free: unsafe extern "C" fn(Model),
     /// Each phrase, and the index of its command.
     phrases: Vec<(String, usize)>,
+    /// What each sample is multiplied by.
+    gain: f32,
+    /// Samples of the current segment the recognizer already has.
+    fed: usize,
     /// Keeps the functions above loaded; dropped last.
     _lib: Library,
 }
 
 impl Vosk {
     /// Loads libvosk and the model, downloading them on first run, to listen
-    /// for `phrases`. Also returns why some phrases were left out: a word
-    /// missing from the model's vocabulary.
-    pub fn load(phrases: Vec<(String, usize)>) -> Result<(Self, Vec<String>), String> {
+    /// for `phrases` in a sound made `gain` times louder. Also returns why some
+    /// phrases were left out: a word missing from the model's vocabulary.
+    pub fn load(phrases: Vec<(String, usize)>, gain: f32) -> Result<(Self, Vec<String>), String> {
         let cache = sys::xdg_dir("XDG_CACHE_HOME", ".cache").join("voicy");
         let lib_path = fetched(&cache, LIB, LIB_URL)?.join("libvosk.so");
         let model_path = fetched(&cache, MODEL, MODEL_URL)?;
@@ -104,6 +119,8 @@ impl Vosk {
                 recognizer_free,
                 model_free,
                 phrases,
+                gain,
+                fed: 0,
                 _lib: lib,
             };
             Ok((vosk, left_out))
@@ -114,20 +131,41 @@ impl Vosk {
         self.phrases.len()
     }
 
-    /// Decodes one segment of 16 kHz mono samples.
-    pub fn decide(&mut self, samples: &[i16]) -> Decision {
+    /// Decodes ahead the segment being spoken, 16 kHz mono, from its start to
+    /// now: only what came since the last call is decoded.
+    pub fn follow(&mut self, samples: &[i16]) {
+        let new = samples.get(self.fed..).unwrap_or_default();
+        let new: Vec<i16> = new.iter().map(|&x| louder(x, self.gain)).collect();
         // Segments are at most 30 s: their length fits.
-        let len = c_int::try_from(samples.len()).unwrap_or(c_int::MAX);
-        // SAFETY: the recognizer is valid as long as self; `len` samples are
-        // readable; final_result's string stays valid until the next call on
-        // the recognizer, and is copied before then.
+        let len = c_int::try_from(new.len()).unwrap_or(c_int::MAX);
+        // SAFETY: the recognizer is valid as long as self, and `len` samples
+        // are readable.
+        unsafe { (self.accept)(self.recognizer, new.as_ptr(), len) };
+        self.fed = samples.len();
+    }
+
+    /// What the segment says, if it ends here. Vosk can't go on from there: if
+    /// the segment does, the next call decodes it from its start again.
+    pub fn decide(&mut self, samples: &[i16]) -> Decision {
+        self.follow(samples);
+        self.fed = 0;
+        // SAFETY: the recognizer is valid as long as self; the string stays
+        // valid until the next call on it, and is copied before then.
         let json = unsafe {
-            (self.accept)(self.recognizer, samples.as_ptr(), len);
             CStr::from_ptr((self.final_result)(self.recognizer))
                 .to_string_lossy()
                 .into_owned()
         };
         decision(&json, &self.phrases)
+    }
+
+    /// Drops the segment being followed.
+    pub fn forget(&mut self) {
+        if self.fed > 0 {
+            // Not vosk_recognizer_reset: it keeps its adaptation to the voice
+            // just dropped.
+            self.decide(&[]);
+        }
     }
 }
 
@@ -140,6 +178,12 @@ impl Drop for Vosk {
             (self.model_free)(self.model);
         }
     }
+}
+
+/// The sample `gain` times louder, clipped to what 16 bits hold.
+#[expect(clippy::cast_possible_truncation, reason = "`as` clips")]
+fn louder(sample: i16, gain: f32) -> i16 {
+    (f32::from(sample) * gain) as i16
 }
 
 /// Splits the phrases whose every word is `known` from the others, which are
@@ -185,6 +229,9 @@ fn decision(json: &str, phrases: &[(String, usize)]) -> Decision {
         .iter()
         .find(|(phrase, _)| *phrase == heard)
         .map(|&(_, command)| command);
+    let unfinished = phrases
+        .iter()
+        .any(|(phrase, other)| Some(*other) != command && starts_with_words(phrase, &heard));
     let confidence = result["result"]
         .as_array()
         .into_iter()
@@ -195,6 +242,7 @@ fn decision(json: &str, phrases: &[(String, usize)]) -> Decision {
         command,
         heard,
         confidence,
+        unfinished,
     }
 }
 
@@ -270,6 +318,26 @@ mod tests {
             assert!(d.command.is_none(), "{text:?}");
             assert_eq!(d.heard, text);
         }
+    }
+
+    #[test]
+    fn the_start_of_another_commands_phrase_is_unfinished() {
+        let mut phrases = phrases();
+        phrases.push(("go code review".into(), 2));
+        phrases.push(("go claude please".into(), 0));
+        let unfinished =
+            |heard| decision(&format!(r#"{{"text": "{heard}"}}"#), &phrases).unfinished;
+        assert!(unfinished("go code"));
+        assert!(!unfinished("go code review"));
+        assert!(!unfinished("go claude"), "the same command");
+        assert!(!unfinished("go intellij"));
+    }
+
+    #[test]
+    fn a_loud_sample_is_clipped() {
+        assert_eq!(louder(-300, 2.0), -600);
+        assert_eq!(louder(20000, 2.0), i16::MAX);
+        assert_eq!(louder(-20000, 2.0), i16::MIN);
     }
 
     #[test]
