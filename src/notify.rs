@@ -3,37 +3,54 @@
 //!
 //! Neither waits: their D-Bus calls expect no reply, so a failure shows
 //! nowhere; voicy checks, when it starts listening, that something answers.
-//! A desktop notification expires by itself, after `duration`.
+//! A desktop notification expires by itself, after `duration`. Plasma has no
+//! setting for its display: voicy has `KWin` close it.
 
 use std::collections::HashMap;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
 use zbus::Connection;
 use zbus::zvariant::Value;
 
 use crate::config::{self, Action, Command, Config, NotificationKind};
+use crate::kwin::Kwin;
 use crate::switch::{desktop_entry, entry_key};
 
 const PLASMA: &str = "org.kde.plasmashell";
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
+
+/// How long Plasma keeps its on-screen display.
+const PLASMA_DURATION: Duration = Duration::from_millis(1800);
+
+const CLOSE_OSD: &str = r#"
+for (const w of workspace.stackingOrder) {
+    if (w.onScreenDisplay && w.resourceClass === "org.kde.plasmashell") {
+        w.closeWindow();
+    }
+}
+"#;
 
 pub struct Notifier {
     bus: Connection,
     kind: NotificationKind,
     /// How long a desktop notification stays.
     duration: Duration,
+    /// Told of each on-screen display, when voicy must close it.
+    closer: Option<mpsc::Sender<()>>,
     /// Each command's icon, and what it does.
     shown: Vec<(String, String)>,
 }
 
 impl Notifier {
-    /// As the config asks, over `bus`; none when notifications are off.
+    /// As the config asks, on `kwin`'s bus; none when notifications are off.
     /// `browser` is the default browser's desktop id, for its icon.
-    pub fn new(config: &Config, bus: &Connection, browser: Option<&str>) -> Option<Self> {
+    pub fn new(config: &Config, kwin: &Kwin, browser: Option<&str>) -> Option<Self> {
         let notification = &config.notification;
         if !notification.enabled {
             return None;
         }
+        let bus = kwin.connection();
         let shown = config
             .commands
             .iter()
@@ -46,10 +63,13 @@ impl Notifier {
         if !has_owner(bus, service) {
             eprintln!("warning: nothing owns {service} on D-Bus: notifications may not show");
         }
+        let closes =
+            notification.kind == NotificationKind::Kde && notification.duration < PLASMA_DURATION;
         Some(Self {
             bus: bus.clone(),
             kind: notification.kind,
             duration: notification.duration,
+            closer: closes.then(|| closer(kwin.clone(), notification.duration)),
             shown,
         })
     }
@@ -97,7 +117,31 @@ impl Notifier {
         if let Err(e) = sent {
             eprintln!("notification: {e}");
         }
+        if let Some(closer) = &self.closer {
+            let _ = closer.send(());
+        }
     }
+}
+
+/// Closes Plasma's on-screen display `duration` after the last one shown, on a
+/// thread of its own, which ends with the sender.
+fn closer(kwin: Kwin, duration: Duration) -> mpsc::Sender<()> {
+    let (tx, shown) = mpsc::channel();
+    std::thread::spawn(move || {
+        while shown.recv().is_ok() {
+            loop {
+                match shown.recv_timeout(duration) {
+                    Ok(()) => {} // another one: wait again
+                    Err(RecvTimeoutError::Timeout) => break,
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
+            }
+            if let Err(e) = kwin.run("close-osd", CLOSE_OSD) {
+                eprintln!("closing the notification: {e}");
+            }
+        }
+    });
+    tx
 }
 
 /// A command's icon, and what it does: "Switch to Firefox", with the

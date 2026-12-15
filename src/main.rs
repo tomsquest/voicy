@@ -4,6 +4,7 @@ mod audio;
 mod config;
 mod eager;
 mod edit;
+mod kwin;
 mod notify;
 mod open;
 mod record;
@@ -225,10 +226,11 @@ fn after(listening: bool, requests: impl IntoIterator<Item = Request>) -> Option
 fn listen(config: &Path, bus: &Connection, requests: &tray::Requests) -> Result<(), String> {
     let config = Config::load(config)?;
     let opener = open::Opener::new(&config);
+    let kwin = kwin::Kwin::new(bus.clone())?;
     let respond = Respond {
         config: &config,
-        switcher: Some(switch::Switcher::new(bus.clone())?),
-        notifier: Notifier::new(&config, bus, opener.browser.as_deref()),
+        notifier: Notifier::new(&config, &kwin, opener.browser.as_deref()),
+        switcher: Some(switch::Switcher::new(kwin)),
         opener,
     };
     let mut ears = Ears::new(respond)?;

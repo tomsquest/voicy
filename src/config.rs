@@ -85,7 +85,7 @@ pub struct Notification {
     pub enabled: bool,
     #[serde(rename = "type")]
     pub kind: NotificationKind,
-    /// How long a freedesktop notification stays; Plasma's OSD stays 1.8 s.
+    /// How long it stays; Plasma's OSD, 1.8 s at most.
     #[serde(rename = "duration_ms", deserialize_with = "millis")]
     pub duration: Duration,
 }

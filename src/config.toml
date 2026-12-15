@@ -93,13 +93,15 @@ min_gap_ms = 500
 enabled = true
 # Where it shows, one of:
 # - "kde": Plasma's on-screen display, the one for the volume, in the middle
-#   of the screen. It stays 1.8 s: Plasma sets that, not voicy, so
-#   duration_ms doesn't apply.
+#   of the screen you are on. Plasma keeps it 1.8 s at most; voicy closes it
+#   sooner, after duration_ms. A volume change just after a command shows in
+#   the same display, and may be closed early too.
 # - "freedesktop": a desktop notification, in a corner, as any app sends
 #   (works with any desktop). voicy closes it after duration_ms, and it
 #   stays out of the notification history.
 type = "kde"
-# How long a "freedesktop" notification stays, in milliseconds. More than 0.
+# How long it stays, in milliseconds. More than 0; over 1800 changes nothing
+# for "kde".
 duration_ms = 1000
 
 # Diagnostics, off by default.
