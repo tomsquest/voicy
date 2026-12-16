@@ -92,6 +92,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Mode, String> {
 }
 
 fn main() {
+    single_heap();
     let mode = parse_args(std::env::args().skip(1)).unwrap_or_else(|message| {
         eprintln!("{message}");
         std::process::exit(2);
@@ -549,6 +550,15 @@ fn cpu_time() -> Duration {
         .filter_map(|field| field.parse::<u64>().ok())
         .sum();
     Duration::from_millis(ticks * 10)
+}
+
+/// One heap for all threads: in glibc's one per thread, each model loaded leaves
+/// pieces that [`release_memory`] can't give back. Call before any thread starts.
+fn single_heap() {
+    // SAFETY: mallopt only sets a limit of malloc's.
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 1);
+    }
 }
 
 /// Hands the memory freed by the last session back to the system: glibc

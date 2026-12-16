@@ -35,9 +35,10 @@ Live, it uses 2 to 3% of one core while people talk around it, and 140 MB of RAM
 
 **Tray icon**: a microphone cut out of a disc; a ring, barred in red, when
 voicy isn't listening. Left click starts or stops listening; the menu has
-Listen/Stop, Open config and Quit. Stopping frees the microphone and the model: about 25 MB remain. Each
-start reads the config again. Left stopped, voicy starts stopped the next time
-(`~/.local/state/voicy/stopped`), as a muted sound stays muted.
+Listen/Stop, Open config and Quit. Stopping frees the microphone and the model:
+about 20 MB remain. Each start reads the config again. Left stopped, voicy
+starts stopped the next time (`~/.local/state/voicy/stopped`), as a muted sound
+stays muted.
 
 ## Install
 
@@ -55,6 +56,12 @@ Needs KDE Plasma 6 on Linux x86_64 (glibc 2.35 or later).
 
 The first run downloads libvosk and the French model (about 50 MB) into
 `~/.cache/voicy`, and writes the default config.
+
+## Models backup
+
+The [models-2026-12](https://github.com/tomsquest/voicy/releases/tag/models-2026-12)
+release keeps copies of libvosk and of four models, the one voicy uses included,
+in case Vosk's site goes away; voicy doesn't download from it.
 
 ## Run
 
