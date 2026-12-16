@@ -1334,7 +1334,7 @@ dependencies = [
 
 [[package]]
 name = "voicy"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "cpal",
  "earshot",
