@@ -57,15 +57,7 @@ pub fn run(path: &Path) -> Result<(), String> {
             break;
         }
     }
-    if setup::reload()? {
-        println!("voicy's service reads it again now.");
-    } else {
-        println!(
-            "voicy's service isn't running: voicy reads the config when it \
-             starts, and at each Listen from the tray icon."
-        );
-    }
-    Ok(())
+    setup::reload()
 }
 
 fn editor() -> Option<String> {
@@ -93,7 +85,9 @@ fn check(path: &Path) -> Check {
         }
     };
     // Vosk failing to load (offline, say) isn't the config's fault.
-    let problems = match vosk::Vosk::load(config.phrases(), config.listen.gain) {
+    let loaded = vosk::Model::load()
+        .and_then(|model| vosk::Vosk::new(&model, config.phrases(), config.listen.gain));
+    let problems = match loaded {
         Ok((_vosk, left_out)) => left_out,
         Err(message) => vec![format!("phrases not checked: {message}")],
     };

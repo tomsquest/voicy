@@ -1,10 +1,12 @@
 //! voicy: listens all the time, and does what each command asks for.
 
 mod actions;
+mod add;
 mod audio;
 mod config;
 mod eager;
 mod edit;
+mod jsonc;
 mod keyboard;
 mod kwin;
 mod notify;
@@ -22,6 +24,7 @@ mod vosk;
 
 use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use actions::Actor;
@@ -39,6 +42,7 @@ use zbus::Connection;
 const USAGE: &str = "\
 usage: voicy
        voicy config
+       voicy command add [phrase]
        voicy tune [folder]
        voicy replay <folder>
        voicy setup [--remove] [--yes]
@@ -51,6 +55,8 @@ shell command, or press keys. The commands, and what to say for each, are in
 
 voicy            listen, with a tray icon to stop, listen again, or quit
 config           edit the config in $VISUAL or $EDITOR, then check it
+command add      ask for a new command, find words the model knows for its
+                 phrase, and write it into the config
 tune             record you saying each phrase, then talking, and suggest the
                  settings that hear you best; on a folder of recordings, only
                  suggest
@@ -66,6 +72,7 @@ enum Mode {
     Version,
     Setup(setup::Options),
     Config,
+    Add(Option<String>),
     Tune(Option<PathBuf>),
     Replay(PathBuf),
     Listen,
@@ -99,6 +106,10 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Mode, String> {
         [] => Ok(Mode::Listen),
         ["-V" | "--version"] => Ok(Mode::Version),
         ["config"] => Ok(Mode::Config),
+        ["command", "add", phrase @ ..] if phrase.iter().all(|word| !word.starts_with('-')) => {
+            let phrase = (!phrase.is_empty()).then(|| phrase.join(" "));
+            Ok(Mode::Add(phrase))
+        }
         ["tune"] => Ok(Mode::Tune(None)),
         ["tune", dir] if !dir.starts_with('-') => Ok(Mode::Tune(Some(dir.into()))),
         ["replay", dir] if !dir.starts_with('-') => Ok(Mode::Replay(dir.into())),
@@ -125,6 +136,7 @@ fn main() {
         }
         Mode::Setup(options) => setup::run(&options).map_err(|e| format!("setup: {e}")),
         Mode::Config => edit::run(&Config::default_path()),
+        Mode::Add(phrase) => add::run(&Config::default_path(), phrase.as_deref()),
         Mode::Tune(dir) => tune::run(&Config::default_path(), dir),
         Mode::Replay(dir) => replay::run(&Config::default_path(), &dir),
         Mode::Listen => {
@@ -359,8 +371,16 @@ struct Ears<'a> {
 impl<'a> Ears<'a> {
     /// Also returns why some phrases can't be heard.
     fn new(respond: Respond<'a>) -> Result<(Self, Vec<String>), String> {
+        Self::with_model(&vosk::Model::load()?, respond)
+    }
+
+    /// [`Ears::new`], with a model already loaded.
+    fn with_model(
+        model: &Rc<vosk::Model>,
+        respond: Respond<'a>,
+    ) -> Result<(Self, Vec<String>), String> {
         let config = respond.config;
-        let (vosk, left_out) = vosk::Vosk::load(config.phrases(), config.listen.gain)?;
+        let (vosk, left_out) = vosk::Vosk::new(model, config.phrases(), config.listen.gain)?;
         let ears = Self {
             respond,
             recorder: None,
@@ -694,6 +714,9 @@ mod tests {
         assert!(matches!(mode("setup --yes"), Ok(Mode::Setup(_))));
         assert_eq!(mode("setup --help"), Ok(Mode::Help));
         assert_eq!(mode("config"), Ok(Mode::Config));
+        assert_eq!(mode("command add"), Ok(Mode::Add(None)));
+        let phrase = Some("go dictate".into());
+        assert_eq!(mode("command add go dictate"), Ok(Mode::Add(phrase)));
         assert_eq!(mode("tune"), Ok(Mode::Tune(None)));
         assert_eq!(mode("tune a"), Ok(Mode::Tune(Some("a".into()))));
         assert_eq!(mode("replay a"), Ok(Mode::Replay("a".into())));
@@ -705,6 +728,8 @@ mod tests {
             "--loud",
             "a.wav",
             "setup --loud",
+            "command",
+            "command add --loud",
             "tune --loud",
             "replay",
             "--version x",

@@ -5,6 +5,7 @@
 //! KWin scripts cannot run commands, so when there is no window the script calls
 //! back voicy over D-Bus, and voicy has Plasma launch the app.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -182,19 +183,50 @@ pub fn desktop_entry(desktop_id: &str) -> Option<String> {
     std::fs::read_to_string(desktop_file(desktop_id)?).ok()
 }
 
+/// The apps a menu shows: each one's desktop file id and name, by name.
+pub fn apps() -> Vec<(String, String)> {
+    let mut apps = BTreeMap::new();
+    for dir in application_dirs() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let file = entry.file_name();
+            let Some(id) = file.to_str().and_then(|file| file.strip_suffix(".desktop")) else {
+                continue;
+            };
+            // The user's file hides the system's, even when it hides the app.
+            apps.entry(id.to_owned())
+                .or_insert_with(|| std::fs::read_to_string(entry.path()).unwrap_or_default());
+        }
+    }
+    let mut apps: Vec<_> = apps
+        .into_iter()
+        .filter(|(_, text)| {
+            ["NoDisplay", "Hidden"]
+                .iter()
+                .all(|key| entry_key(text, key).as_deref() != Some("true"))
+        })
+        .filter_map(|(id, text)| Some((id, entry_key(&text, "Name")?)))
+        .collect();
+    apps.sort_by_key(|(_, name)| name.to_lowercase());
+    apps
+}
+
 /// `<id>.desktop`, in the XDG data dirs, the user's first.
 fn desktop_file(desktop_id: &str) -> Option<PathBuf> {
+    application_dirs()
+        .into_iter()
+        .map(|dir| dir.join(format!("{desktop_id}.desktop")))
+        .find(|path| path.is_file())
+}
+
+fn application_dirs() -> Vec<PathBuf> {
     let system = std::env::var("XDG_DATA_DIRS")
         .ok()
         .filter(|dirs| !dirs.is_empty())
         .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
     std::iter::once(sys::xdg_dir("XDG_DATA_HOME", ".local/share"))
         .chain(system.split(':').map(PathBuf::from))
-        .map(|dir| {
-            dir.join("applications")
-                .join(format!("{desktop_id}.desktop"))
-        })
-        .find(|path| path.is_file())
+        .map(|dir| dir.join("applications"))
+        .collect()
 }
 
 /// `key`, from a desktop file's [Desktop Entry] group.

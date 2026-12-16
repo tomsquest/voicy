@@ -5,6 +5,11 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+use signal_hook::flag;
 
 use crate::sys;
 
@@ -135,14 +140,71 @@ pub fn run(&Options { remove, yes }: &Options) -> Result<(), String> {
     Ok(())
 }
 
-/// Has the service, if it runs, read the config again; returns whether it
-/// runs. A unit without `ExecReload` (older voicy) restarts instead.
-pub fn reload() -> Result<bool, String> {
-    let active = systemctl(&["--quiet", "is-active", SERVICE]).is_ok();
-    if active {
+/// Has the service, if it runs, read the config again, and says so. A unit
+/// without `ExecReload` (older voicy) restarts instead.
+pub fn reload() -> Result<(), String> {
+    if active() {
         systemctl(&["try-reload-or-restart", SERVICE])?;
+        println!("voicy's service reads it again now.");
+    } else {
+        println!(
+            "voicy's service isn't running: voicy reads the config when it \
+             starts, and at each Listen from the tray icon."
+        );
     }
-    Ok(active)
+    Ok(())
+}
+
+fn active() -> bool {
+    systemctl(&["--quiet", "is-active", SERVICE]).is_ok()
+}
+
+/// voicy's service, stopped until this is dropped. Meanwhile, a signal doesn't
+/// end this process, which must start it again: see [`Paused::interrupted`].
+pub struct Paused {
+    was_active: bool,
+    interrupted: Arc<AtomicBool>,
+    over: Arc<AtomicBool>,
+}
+
+/// Stops the service, if it runs.
+pub fn pause() -> Result<Paused, String> {
+    let interrupted = Arc::new(AtomicBool::new(false));
+    let over = Arc::new(AtomicBool::new(false));
+    // Built first: dropped on an error below, it gives the signals back.
+    let mut paused = Paused {
+        was_active: false,
+        interrupted: Arc::clone(&interrupted),
+        over: Arc::clone(&over),
+    };
+    for signal in [SIGINT, SIGTERM, SIGHUP] {
+        flag::register_conditional_default(signal, Arc::clone(&over))
+            .and_then(|_| flag::register(signal, Arc::clone(&interrupted)))
+            .map_err(|e| e.to_string())?;
+    }
+    paused.was_active = active();
+    if paused.was_active {
+        systemctl(&["stop", SERVICE])?;
+    }
+    Ok(paused)
+}
+
+impl Paused {
+    /// Whether a signal asked this process to end.
+    pub fn interrupted(&self) -> bool {
+        self.interrupted.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for Paused {
+    fn drop(&mut self) {
+        if self.was_active
+            && let Err(message) = systemctl(&["start", SERVICE])
+        {
+            eprintln!("warning: voicy's service isn't started again: {message}");
+        }
+        self.over.store(true, Ordering::SeqCst);
+    }
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {

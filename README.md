@@ -131,6 +131,14 @@ sudo udevadm trigger --property-match=DEVNAME=/dev/uinput
 
 voicy warns about phrases it can't hear: the model doesn't know their words.
 
+`voicy command add` asks what you will say and what it does, and writes the
+command into the config, whose comments stay. `voicy command add go dictate`
+gives the phrase at once. When the model doesn't know a word, "dictate", you say
+the phrase three times: voicy has the model write down what it hears in words it
+knows, tries these spellings on the recordings, and offers those it would have
+obeyed. Its service is stopped while you speak, then started again; the
+recordings aren't kept.
+
 `voicy config` opens the config in `$VISUAL` or `$EDITOR`, then checks it: a
 mistake, or a word the model doesn't know, and it offers to edit it again.
 Then it has voicy's service read it again, as `systemctl --user reload

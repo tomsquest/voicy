@@ -105,7 +105,22 @@ pub fn spawn_quiet(
 /// Asks a yes or no question on the terminal; Enter answers `default`, and
 /// no terminal (end of input) answers no.
 pub fn ask(question: &str, default: bool) -> Result<bool, String> {
-    print!("{question} {} ", if default { "[Y/n]" } else { "[y/N]" });
+    let choices = if default { "[Y/n]" } else { "[y/N]" };
+    let answer = read_answer(&format!("{question} {choices} "))?;
+    Ok(match answer.as_deref() {
+        None => false,
+        Some("") => default,
+        Some(answer) => matches!(answer.to_lowercase().as_str(), "y" | "yes"),
+    })
+}
+
+/// Asks for a line on the terminal, trimmed; None at the end of input.
+pub fn prompt(question: &str) -> Result<Option<String>, String> {
+    read_answer(&format!("{question}\n> "))
+}
+
+fn read_answer(question: &str) -> Result<Option<String>, String> {
+    print!("{question}");
     std::io::stdout().flush().map_err(|e| e.to_string())?;
     let mut answer = String::new();
     let read = std::io::stdin()
@@ -114,12 +129,9 @@ pub fn ask(question: &str, default: bool) -> Result<bool, String> {
         .map_err(|e| e.to_string())?;
     if read == 0 {
         println!();
-        return Ok(false);
+        return Ok(None);
     }
-    Ok(match answer.trim() {
-        "" => default,
-        answer => matches!(answer.to_lowercase().as_str(), "y" | "yes"),
-    })
+    Ok(Some(answer.trim().to_owned()))
 }
 
 #[cfg(test)]

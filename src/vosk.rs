@@ -6,6 +6,7 @@
 use std::ffi::{CStr, CString, c_char, c_float, c_int, c_short, c_void};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::rc::Rc;
 
 use libloading::Library;
 
@@ -18,6 +19,11 @@ const LIB_URL: &str =
     "https://github.com/alphacep/vosk-api/releases/download/v0.3.45/vosk-linux-x86_64-0.3.45.zip";
 const MODEL: &str = "vosk-model-small-fr-0.22";
 const MODEL_URL: &str = "https://alphacephei.com/vosk/models/vosk-model-small-fr-0.22.zip";
+
+#[expect(clippy::cast_precision_loss, reason = "16000 is exact in f32")]
+const RATE: c_float = SAMPLE_RATE as c_float;
+/// How many transcripts of a speech to ask for.
+const ALTERNATIVES: c_int = 10;
 
 pub struct Decision {
     /// Index of the command asked for, when Vosk heard exactly one of the phrases.
@@ -39,94 +45,190 @@ impl Decision {
     }
 }
 
-type Model = *mut c_void;
-type Recognizer = *mut c_void;
+type RawModel = *mut c_void;
+type RawRecognizer = *mut c_void;
 
-/// The loaded model and recognizer, freed on drop.
+/// libvosk and the model, loaded; freed on drop.
+pub struct Model {
+    raw: RawModel,
+    find_word: unsafe extern "C" fn(RawModel, *const c_char) -> c_int,
+    free: unsafe extern "C" fn(RawModel),
+    accept: unsafe extern "C" fn(RawRecognizer, *const c_short, c_int) -> c_int,
+    final_result: unsafe extern "C" fn(RawRecognizer) -> *const c_char,
+    recognizer_free: unsafe extern "C" fn(RawRecognizer),
+    /// Keeps the functions above loaded; dropped last.
+    lib: Library,
+}
+
+impl Model {
+    /// Loads them, downloading them on first run.
+    pub fn load() -> Result<Rc<Self>, String> {
+        let cache = sys::xdg_dir("XDG_CACHE_HOME", ".cache").join("voicy");
+        let lib_path = fetched(&cache, LIB, LIB_URL)?.join("libvosk.so");
+        let model_path = fetched(&cache, MODEL, MODEL_URL)?;
+        let model_path = model_path.to_str().ok_or("the cache path isn't UTF-8")?;
+        let model_path = CString::new(model_path).map_err(|e| e.to_string())?;
+
+        // SAFETY: libvosk is the pinned release, whose vosk_api.h declares these
+        // functions with these signatures; the path is a valid C string, and
+        // the model is checked before use.
+        unsafe {
+            let lib = Library::new(&lib_path)
+                .map_err(|e| format!("loading {}: {e}", lib_path.display()))?;
+            let set_log_level: unsafe extern "C" fn(c_int) = sym(&lib, b"vosk_set_log_level")?;
+            let model_new: unsafe extern "C" fn(*const c_char) -> RawModel =
+                sym(&lib, b"vosk_model_new")?;
+            let find_word = sym(&lib, b"vosk_model_find_word")?;
+            let free = sym(&lib, b"vosk_model_free")?;
+            let accept = sym(&lib, b"vosk_recognizer_accept_waveform_s")?;
+            let final_result = sym(&lib, b"vosk_recognizer_final_result")?;
+            let recognizer_free = sym(&lib, b"vosk_recognizer_free")?;
+
+            set_log_level(-1);
+            let raw = model_new(model_path.as_ptr());
+            if raw.is_null() {
+                return Err("vosk couldn't load the model".into());
+            }
+            Ok(Rc::new(Self {
+                raw,
+                find_word,
+                free,
+                accept,
+                final_result,
+                recognizer_free,
+                lib,
+            }))
+        }
+    }
+
+    /// Whether `word` is in the model's vocabulary.
+    pub fn knows(&self, word: &str) -> bool {
+        // SAFETY: the model is valid as long as self; the word is a C string.
+        CString::new(word)
+            .is_ok_and(|word| unsafe { (self.find_word)(self.raw, word.as_ptr()) } != -1)
+    }
+
+    /// What a speech, 16 kHz mono, may say, in any words of the vocabulary:
+    /// the likeliest first.
+    pub fn transcripts(self: &Rc<Self>, samples: &[i16], gain: f32) -> Result<Vec<String>, String> {
+        let mut recognizer = Recognizer::any_words(self)?;
+        recognizer.feed(samples, gain);
+        Ok(alternatives(&recognizer.result()))
+    }
+}
+
+impl Drop for Model {
+    fn drop(&mut self) {
+        // SAFETY: created by libvosk, freed once, and the library is still
+        // loaded (`lib` drops after this).
+        unsafe { (self.free)(self.raw) }
+    }
+}
+
+/// Decodes one speech at a time.
+struct Recognizer {
+    raw: RawRecognizer,
+    model: Rc<Model>,
+}
+
+impl Recognizer {
+    /// Hears any words of the vocabulary, and gives several transcripts.
+    fn any_words(model: &Rc<Model>) -> Result<Self, String> {
+        // SAFETY: vosk_api.h declares these functions with these signatures;
+        // the model is valid, and the recognizer is checked before use.
+        unsafe {
+            let new: unsafe extern "C" fn(RawModel, c_float) -> RawRecognizer =
+                sym(&model.lib, b"vosk_recognizer_new")?;
+            let set_alternatives: unsafe extern "C" fn(RawRecognizer, c_int) =
+                sym(&model.lib, b"vosk_recognizer_set_max_alternatives")?;
+            let recognizer = Self::owning(new(model.raw, RATE), model)?;
+            set_alternatives(recognizer.raw, ALTERNATIVES);
+            Ok(recognizer)
+        }
+    }
+
+    /// Hears only what `grammar` lists, and gives each word's confidence.
+    fn only(grammar: &CStr, model: &Rc<Model>) -> Result<Self, String> {
+        // SAFETY: as in `any_words`; the grammar is a valid C string.
+        unsafe {
+            let new: unsafe extern "C" fn(RawModel, c_float, *const c_char) -> RawRecognizer =
+                sym(&model.lib, b"vosk_recognizer_new_grm")?;
+            let set_words: unsafe extern "C" fn(RawRecognizer, c_int) =
+                sym(&model.lib, b"vosk_recognizer_set_words")?;
+            let recognizer = Self::owning(new(model.raw, RATE, grammar.as_ptr()), model)?;
+            set_words(recognizer.raw, 1);
+            Ok(recognizer)
+        }
+    }
+
+    fn owning(raw: RawRecognizer, model: &Rc<Model>) -> Result<Self, String> {
+        if raw.is_null() {
+            return Err("vosk couldn't create the recognizer".into());
+        }
+        Ok(Self {
+            raw,
+            model: Rc::clone(model),
+        })
+    }
+
+    fn feed(&mut self, samples: &[i16], gain: f32) {
+        let samples: Vec<i16> = samples.iter().map(|&x| louder(x, gain)).collect();
+        // Segments are at most 30 s: their length fits.
+        let len = c_int::try_from(samples.len()).unwrap_or(c_int::MAX);
+        // SAFETY: the recognizer is valid as long as self, and `len` samples
+        // are readable.
+        unsafe { (self.model.accept)(self.raw, samples.as_ptr(), len) };
+    }
+
+    /// Ends the speech, and gives what it says, as Vosk's JSON.
+    fn result(&mut self) -> String {
+        // SAFETY: the recognizer is valid as long as self; the string stays
+        // valid until the next call on it, and is copied before then.
+        unsafe { CStr::from_ptr((self.model.final_result)(self.raw)) }
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+impl Drop for Recognizer {
+    fn drop(&mut self) {
+        // SAFETY: created by libvosk, freed once, and before the model, which
+        // self still holds.
+        unsafe { (self.model.recognizer_free)(self.raw) }
+    }
+}
+
+/// The model, listening only for the config's phrases.
 pub struct Vosk {
-    model: Model,
     recognizer: Recognizer,
-    accept: unsafe extern "C" fn(Recognizer, *const c_short, c_int) -> c_int,
-    final_result: unsafe extern "C" fn(Recognizer) -> *const c_char,
-    recognizer_free: unsafe extern "C" fn(Recognizer),
-    model_free: unsafe extern "C" fn(Model),
     /// Each phrase, and the index of its command.
     phrases: Vec<(String, usize)>,
     /// What each sample is multiplied by.
     gain: f32,
     /// Samples of the current segment the recognizer already has.
     fed: usize,
-    /// Keeps the functions above loaded; dropped last.
-    _lib: Library,
 }
 
 impl Vosk {
-    /// Loads libvosk and the model, downloading them on first run, to listen
-    /// for `phrases` in a sound made `gain` times louder. Also returns why some
-    /// phrases were left out: a word missing from the model's vocabulary.
-    pub fn load(phrases: Vec<(String, usize)>, gain: f32) -> Result<(Self, Vec<String>), String> {
-        let cache = sys::xdg_dir("XDG_CACHE_HOME", ".cache").join("voicy");
-        let lib_path = fetched(&cache, LIB, LIB_URL)?.join("libvosk.so");
-        let model_path = fetched(&cache, MODEL, MODEL_URL)?;
-        let model_path = model_path.to_str().ok_or("the cache path isn't UTF-8")?;
-        let model_path = CString::new(model_path).map_err(|e| e.to_string())?;
-        #[expect(clippy::cast_precision_loss, reason = "16000 is exact in f32")]
-        let sample_rate = SAMPLE_RATE as c_float;
-
-        // SAFETY: libvosk is the pinned release, whose vosk_api.h declares these
-        // functions with these signatures; the pointers passed are valid C
-        // strings, and the model and recognizer are checked before use.
-        unsafe {
-            let lib = Library::new(&lib_path)
-                .map_err(|e| format!("loading {}: {e}", lib_path.display()))?;
-            let set_log_level: unsafe extern "C" fn(c_int) = sym(&lib, b"vosk_set_log_level")?;
-            let model_new: unsafe extern "C" fn(*const c_char) -> Model =
-                sym(&lib, b"vosk_model_new")?;
-            let find_word: unsafe extern "C" fn(Model, *const c_char) -> c_int =
-                sym(&lib, b"vosk_model_find_word")?;
-            let recognizer_new: unsafe extern "C" fn(Model, c_float, *const c_char) -> Recognizer =
-                sym(&lib, b"vosk_recognizer_new_grm")?;
-            let set_words: unsafe extern "C" fn(Recognizer, c_int) =
-                sym(&lib, b"vosk_recognizer_set_words")?;
-            let accept = sym(&lib, b"vosk_recognizer_accept_waveform_s")?;
-            let final_result = sym(&lib, b"vosk_recognizer_final_result")?;
-            let recognizer_free = sym(&lib, b"vosk_recognizer_free")?;
-            let model_free: unsafe extern "C" fn(Model) = sym(&lib, b"vosk_model_free")?;
-
-            set_log_level(-1);
-            let model = model_new(model_path.as_ptr());
-            if model.is_null() {
-                return Err("vosk couldn't load the model".into());
-            }
-            let known = |word: &str| {
-                CString::new(word).is_ok_and(|word| find_word(model, word.as_ptr()) != -1)
-            };
-            let (phrases, left_out) = vocabulary_check(phrases, known);
-            if phrases.is_empty() {
-                model_free(model);
-                return Err(format!("no phrase can be heard: {}", left_out.join("; ")));
-            }
-            let grammar = grammar(&phrases);
-            let recognizer = recognizer_new(model, sample_rate, grammar.as_ptr());
-            if recognizer.is_null() {
-                model_free(model);
-                return Err("vosk couldn't create the recognizer".into());
-            }
-            set_words(recognizer, 1);
-            let vosk = Self {
-                model,
-                recognizer,
-                accept,
-                final_result,
-                recognizer_free,
-                model_free,
-                phrases,
-                gain,
-                fed: 0,
-                _lib: lib,
-            };
-            Ok((vosk, left_out))
+    /// Listens for `phrases` in a sound made `gain` times louder. Also returns
+    /// why some phrases were left out: a word missing from the model's
+    /// vocabulary.
+    pub fn new(
+        model: &Rc<Model>,
+        phrases: Vec<(String, usize)>,
+        gain: f32,
+    ) -> Result<(Self, Vec<String>), String> {
+        let (phrases, left_out) = vocabulary_check(phrases, |word| model.knows(word));
+        if phrases.is_empty() {
+            return Err(format!("no phrase can be heard: {}", left_out.join("; ")));
         }
+        let vosk = Self {
+            recognizer: Recognizer::only(&grammar(&phrases), model)?,
+            phrases,
+            gain,
+            fed: 0,
+        };
+        Ok((vosk, left_out))
     }
 
     /// The phrases it can hear, and the index of each one's command.
@@ -138,12 +240,7 @@ impl Vosk {
     /// now: only what came since the last call is decoded.
     pub fn follow(&mut self, samples: &[i16]) {
         let new = samples.get(self.fed..).unwrap_or_default();
-        let new: Vec<i16> = new.iter().map(|&x| louder(x, self.gain)).collect();
-        // Segments are at most 30 s: their length fits.
-        let len = c_int::try_from(new.len()).unwrap_or(c_int::MAX);
-        // SAFETY: the recognizer is valid as long as self, and `len` samples
-        // are readable.
-        unsafe { (self.accept)(self.recognizer, new.as_ptr(), len) };
+        self.recognizer.feed(new, self.gain);
         self.fed = samples.len();
     }
 
@@ -152,14 +249,7 @@ impl Vosk {
     pub fn decide(&mut self, samples: &[i16]) -> Decision {
         self.follow(samples);
         self.fed = 0;
-        // SAFETY: the recognizer is valid as long as self; the string stays
-        // valid until the next call on it, and is copied before then.
-        let json = unsafe {
-            CStr::from_ptr((self.final_result)(self.recognizer))
-                .to_string_lossy()
-                .into_owned()
-        };
-        decision(&json, &self.phrases)
+        decision(&self.recognizer.result(), &self.phrases)
     }
 
     /// Drops the segment being followed.
@@ -168,17 +258,6 @@ impl Vosk {
             // Not vosk_recognizer_reset: it keeps its adaptation to the voice
             // just dropped.
             self.decide(&[]);
-        }
-    }
-}
-
-impl Drop for Vosk {
-    fn drop(&mut self) {
-        // SAFETY: both were created by libvosk, are freed once, recognizer
-        // first, and the library is still loaded (`_lib` drops after this).
-        unsafe {
-            (self.recognizer_free)(self.recognizer);
-            (self.model_free)(self.model);
         }
     }
 }
@@ -221,6 +300,19 @@ fn grammar(phrases: &[(String, usize)]) -> CString {
         .collect();
     // JSON escapes control characters: no NUL byte.
     CString::new(serde_json::Value::from(grammar).to_string()).unwrap_or_default()
+}
+
+/// Reads Vosk's final result, when it was asked for several.
+fn alternatives(json: &str) -> Vec<String> {
+    let result: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    result["alternatives"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|alternative| alternative["text"].as_str())
+        .map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty())
+        .collect()
 }
 
 /// Reads Vosk's final result. Only an exact phrase counts: "go [unk]", or
@@ -378,6 +470,15 @@ mod tests {
             left_out,
             [r#""go intellij" can't be heard: "intellij" isn't in the model's vocabulary"#]
         );
+    }
+
+    #[test]
+    fn alternatives_are_read_in_order() {
+        let json = r#"{"alternatives": [
+            {"confidence": 230.1, "text": " ferions fox"}, {"confidence": 229.0, "text": ""},
+            {"confidence": 228.0, "text": "faire fox"}]}"#;
+        assert_eq!(alternatives(json), ["ferions fox", "faire fox"]);
+        assert_eq!(alternatives("not json"), Vec::<String>::new());
     }
 
     #[test]

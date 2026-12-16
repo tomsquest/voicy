@@ -21,6 +21,17 @@ pub struct Recording {
     frames: Vec<Frame>,
 }
 
+impl Recording {
+    /// Of command `command`'s `phrase`, just said.
+    pub fn said(phrase: &str, command: usize, samples: &[i16]) -> Self {
+        Self {
+            name: phrase.into(),
+            expected: Some((phrase.into(), command)),
+            frames: between_silences(samples),
+        }
+    }
+}
+
 /// What voicy got wrong in some recordings.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Mistakes {
@@ -178,21 +189,26 @@ fn said(name: &str) -> Option<&str> {
         .flatten()
 }
 
-/// A WAV file's frames, with a second of silence on each side so that its
-/// speech starts and ends as a segment. 16 kHz mono 16-bit only.
+/// A WAV file's frames, [`between_silences`]. 16 kHz mono 16-bit only.
 pub fn frames(path: &Path) -> Result<Vec<Frame>, String> {
     let reader = hound::WavReader::open(path).map_err(sys::at(path))?;
     let spec = reader.spec();
     if (spec.channels, spec.sample_rate, spec.bits_per_sample) != (1, SAMPLE_RATE, 16) {
         return Err(format!("{}: not 16 kHz mono 16-bit", path.display()));
     }
+    let samples: Vec<i16> = reader
+        .into_samples()
+        .collect::<Result<_, _>>()
+        .map_err(sys::at(path))?;
+    Ok(between_silences(&samples))
+}
+
+/// The samples' frames, with a second of silence on each side so that their
+/// speech starts and ends as a segment.
+fn between_silences(samples: &[i16]) -> Vec<Frame> {
     let silence = vec![0; SILENCE];
-    let mut samples = silence.clone();
-    for sample in reader.into_samples::<i16>() {
-        samples.push(sample.map_err(sys::at(path))?);
-    }
-    samples.extend(silence);
-    Ok(samples.as_chunks::<FRAME>().0.to_vec())
+    let samples = [&silence, samples, &silence].concat();
+    samples.as_chunks::<FRAME>().0.to_vec()
 }
 
 #[cfg(test)]

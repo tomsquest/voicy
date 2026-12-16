@@ -482,7 +482,7 @@ impl Config {
         Self::parse(&text).map_err(sys::at(path))
     }
 
-    fn parse(text: &str) -> Result<Self, String> {
+    pub fn parse(text: &str) -> Result<Self, String> {
         let config: Self = json5::from_str(text).map_err(|e| e.to_string())?;
         if config.commands.is_empty() {
             return Err("commands: none".into());
@@ -643,7 +643,7 @@ pub fn starts_with_words(text: &str, start: &str) -> bool {
 }
 
 /// Lower case, single spaces: how Vosk writes what it heard.
-fn words(text: &str) -> String {
+pub fn words(text: &str) -> String {
     text.split_whitespace()
         .map(str::to_lowercase)
         .collect::<Vec<_>>()

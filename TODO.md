@@ -5,10 +5,9 @@ Open ideas, not a plan: the most important first. Delete an item once done or dr
 1. Missing tests: Microphone: frames from a fake input device, and Stop frees it
 2. `voicy logs` displays systemd journal logs for voicy aka `journalctl --user -u voicy` + `-f` to follow
 3. `voicy doctor`: check the microphone, libvosk and the model, curl and unzip, the config and its words, KWin, kstart, the notifications, the service
-4. `voicy command add`: check the words are in the model's vocabulary, find the app's desktop id, write the command into the config, keeping its comments
-5. Check the sha256 of libvosk and the model once downloaded
-6. Add a license 
-7. Rewrite the README
+4. Check the sha256 of libvosk and the model once downloaded
+5. Add a license 
+6. Rewrite the README
 
 ## Maybe one day
 
