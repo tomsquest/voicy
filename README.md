@@ -36,7 +36,8 @@ Live, it uses 2 to 3% of one core while people talk around it, and 140 MB of RAM
 **Tray icon**: a microphone cut out of a disc; a ring, barred in red, when
 voicy isn't listening. Left click starts or stops listening; the menu has
 Listen/Stop, Open config and Quit. Stopping frees the microphone and the model: about 25 MB remain. Each
-start reads the config again.
+start reads the config again. Left stopped, voicy starts stopped the next time
+(`~/.local/state/voicy/stopped`), as a muted sound stays muted.
 
 ## Install
 

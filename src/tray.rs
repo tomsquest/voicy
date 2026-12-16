@@ -15,6 +15,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use ksni::blocking::TrayMethods as _;
 use ksni::menu::{MenuItem, StandardItem};
 
+use crate::stopped::Stopped;
 use crate::sys;
 
 /// What the tray, Ctrl+C or SIGHUP ask of the main loop.
@@ -124,6 +125,11 @@ pub fn spawn(requests: Requests, config: PathBuf) -> Result<Handle, String> {
 
 impl Tray {
     fn toggle(&self) {
+        // Saved here, not by the main loop: only the user's choice is, never a
+        // stop for another reason, and a Quit that follows can't lose it.
+        if let Err(message) = Stopped::file().set(self.listening) {
+            eprintln!("warning: the next start won't remember this: {message}");
+        }
         self.requests.send(if self.listening {
             Request::Stop
         } else {

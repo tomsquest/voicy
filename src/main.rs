@@ -10,6 +10,7 @@ mod open;
 mod record;
 mod segmenter;
 mod setup;
+mod stopped;
 mod switch;
 mod sys;
 mod tray;
@@ -26,6 +27,7 @@ use record::Recorder;
 use segmenter::{Frame, Moment, Segment, Segmenter};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
+use stopped::Stopped;
 use tray::Request;
 use zbus::Connection;
 
@@ -181,7 +183,10 @@ fn run(config: &Path) -> Result<(), String> {
 
     // What Listen and Stop asked for last. A session that ends on its own (a
     // wrong config) leaves it, so that Reload starts it again.
-    let mut listening = true;
+    let mut listening = starts_listening(tray.is_some(), Stopped::file().get());
+    if !listening {
+        eprintln!("starting stopped, as it was left: Listen, in the tray, starts it");
+    }
     loop {
         // Requests sent before the session would end it at once.
         let Some(still) = after(listening, requests.take()) else {
@@ -207,6 +212,18 @@ fn run(config: &Path) -> Result<(), String> {
         };
         listening = next;
     }
+}
+
+/// Without the tray, nothing could start it later: voicy listens anyway.
+fn starts_listening(tray: bool, stopped: Result<bool, String>) -> bool {
+    let stopped = stopped.unwrap_or_else(|message| {
+        eprintln!("warning: was voicy stopped? {message}");
+        false
+    });
+    if stopped && !tray {
+        eprintln!("warning: voicy was left stopped, but listens: no tray to start it from");
+    }
+    !tray || !stopped
 }
 
 /// Whether voicy listens after `requests`, given whether it did before them;
@@ -741,6 +758,14 @@ mod tests {
         assert_eq!(lines.len(), 2, "{lines:?}");
         assert!(lines[0].contains("-> ACTION go firefox "), "{lines:?}");
         assert!(lines[1].contains("follows other speech"), "{lines:?}");
+    }
+
+    #[test]
+    fn starts_as_it_was_left() {
+        assert!(starts_listening(true, Ok(false)));
+        assert!(!starts_listening(true, Ok(true)));
+        assert!(starts_listening(false, Ok(true)), "no tray");
+        assert!(starts_listening(true, Err("unreadable".into())));
     }
 
     #[test]
