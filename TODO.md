@@ -3,11 +3,7 @@
 Open ideas, not a plan: the most important first. Delete an item once done or
 dropped.
 
-1. [ ] **Tune voicy on a new machine** ("on my laptop, it fires by mistake: what do I do?"). Two commands, no AI in voicy:
-   - `voicy replay <folder>`: run recordings through voicy with every action off, and count the commands missed, wrong, and fired by mistake. The tests already do it (`hear_all` in `src/main.rs`)
-   - `voicy tune`: ask for each phrase a few times (slow, normal, fast), then for a few minutes of ordinary talk or video; replay it all with other `min_confidence`, `gain` and `while_speaking_confidence`, and suggest the best
-   - Plain text output, and a short how-to: an agent can then drive it, and go further (spellings, command names)
-   - Where do a machine's settings go, when several share the config?
+1. [ ] Where do a machine's settings go (`voicy tune`), when several share the config?
 2. [ ] Check the sha256 of libvosk and the model once downloaded
 3. [ ] `voicy doctor`: check the microphone, libvosk and the model, curl and unzip, the config and its words, KWin, kstart, the notifications, the service
 4. [ ] Notify errors: launch failed, no desktop file, the microphone or the config stops voicy

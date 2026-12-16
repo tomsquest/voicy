@@ -129,8 +129,9 @@ impl Vosk {
         }
     }
 
-    pub fn phrase_count(&self) -> usize {
-        self.phrases.len()
+    /// The phrases it can hear, and the index of each one's command.
+    pub fn phrases(&self) -> &[(String, usize)] {
+        &self.phrases
     }
 
     /// Decodes ahead the segment being spoken, 16 kHz mono, from its start to

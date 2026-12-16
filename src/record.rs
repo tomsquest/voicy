@@ -26,13 +26,9 @@ pub struct Recorder {
 }
 
 impl Recorder {
-    /// Creates `dir` if needed, for the user alone: it will hold their speech.
+    /// Creates `dir` if needed.
     pub fn new(dir: PathBuf) -> Result<Self, String> {
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&dir)
-            .map_err(sys::at(&dir))?;
+        create_dir(&dir)?;
         let (writer, recordings) = mpsc::channel::<Recording>();
         let thread = std::thread::spawn(move || {
             for recording in recordings {
@@ -155,23 +151,37 @@ impl Window {
     }
 }
 
+/// Creates `dir` if needed, for the user alone: it will hold their speech.
+pub fn create_dir(dir: &Path) -> Result<(), String> {
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .map_err(sys::at(dir))
+}
+
 /// `20261213-163659.042_action_go-firefox_0.98.wav`: when, what voicy did,
 /// what it heard, and how sure it was. Milliseconds keep names apart.
 fn file_name(time: &str, outcome: &str, heard: &str, confidence: f64) -> String {
-    let words: Vec<&str> = heard
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .collect();
-    let words: String = words.join("-").chars().take(60).collect();
-    let mut words = words.trim_end_matches('-').to_owned();
+    let mut words = slug(heard);
     if words.is_empty() {
         words = "nothing".into();
     }
     format!("{time}_{outcome}_{words}_{confidence:.2}.wav")
 }
 
+/// A phrase in a file's name: `go-firefox`.
+pub fn slug(phrase: &str) -> String {
+    let words: Vec<&str> = phrase
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let words: String = words.join("-").chars().take(60).collect();
+    words.trim_end_matches('-').to_owned()
+}
+
 /// Now, local time, `20261213-163659.042`.
-fn local_time() -> String {
+pub fn local_time() -> String {
     let since = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
@@ -197,7 +207,7 @@ fn local_time() -> String {
 
 /// Writes 16 kHz mono 16-bit, as the test recordings are, for the user
 /// alone. Never over another file: that would lose a recording.
-fn write(path: &Path, samples: &[i16]) -> Result<(), String> {
+pub fn write(path: &Path, samples: &[i16]) -> Result<(), String> {
     let file = OpenOptions::new()
         .write(true)
         .create_new(true)

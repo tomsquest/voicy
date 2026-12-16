@@ -95,6 +95,29 @@ mistake, or a word the model doesn't know, and it offers to edit it again.
 Then it has voicy's service read it again, as `systemctl --user reload
 voicy` does (SIGHUP; a voicy run from a terminal quits on SIGHUP, as usual).
 
+## Tune voicy to your voice and microphone
+
+On a new machine, or when voicy misses commands or fires by mistake:
+
+```bash
+systemctl --user stop voicy
+voicy tune
+systemctl --user start voicy
+```
+
+It has you say each phrase three times, then talk for two minutes. It then
+replays the recordings with other `min_confidence`, `gain` and
+`while_speaking_confidence`, and prints the settings that make the fewest
+mistakes, for you to put in the config, and the phrases that stay hard to hear.
+
+The recordings stay on your machine, in `/tmp/voicy-tune-<time>`: move them to
+keep them. `voicy tune <folder>` tries again on them, and
+`voicy replay <folder>` plays them with the config as it is, with no action,
+and prints each mistake: after a change of phrase, say.
+
+Both read what a recording holds from its name: `<time>_said_go-claude.wav`,
+or `<time>_action_go-claude_...wav`, holds "go claude"; any other, no command.
+
 ## Replay a false positive
 
 To find out why a command fired by mistake, record what voicy decodes: in the
@@ -103,6 +126,10 @@ Each segment voicy decodes is then saved as a WAV, with about 1 s before and
 after it, named after what voicy did:
 `20261213-163659.042_action_go-firefox_0.98.wav`. The log line gives the name. It
 records your speech: turn it off once done.
+
+For `voicy replay` and `voicy tune`, rename the recordings voicy got wrong:
+`action` to `none` for a command nobody said, `none_...` to `said_go-claude` for
+one it missed.
 
 To make a false positive a regression test, copy its WAV into
 `tests/recordings/`, and add it to `RECORDINGS` in `src/main.rs`, with

@@ -11,7 +11,7 @@ use crate::sys;
 /// Written on first run, and documents the format.
 const DEFAULT: &str = include_str!("config.toml");
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(default, rename = "prefix", deserialize_with = "no_prefix")]
@@ -29,7 +29,7 @@ pub struct Config {
 
 /// How voicy hears a command: the delays it adds, and the speech it decodes.
 /// In the file, each delay is a whole number of milliseconds, `<name>_ms`.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Listen {
     /// The `PulseAudio`/`PipeWire` source to listen on; `None` (empty) for the
@@ -80,7 +80,7 @@ impl Default for Listen {
 }
 
 /// What voicy shows when it hears a command, or almost one.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Notification {
     pub enabled: bool,
@@ -102,7 +102,7 @@ impl Default for Notification {
 }
 
 /// Diagnostics, off by default.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Debug {
     /// Where each decoded segment is recorded; `None` (empty) for nowhere.
@@ -155,7 +155,7 @@ pub enum NotificationKind {
     Freedesktop,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(try_from = "RawCommand")]
 pub struct Command {
     /// The phrases it answers to.
@@ -163,7 +163,7 @@ pub struct Command {
     pub action: Action,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Switch {
         /// Desktop file id of the app.

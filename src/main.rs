@@ -8,16 +8,18 @@ mod kwin;
 mod notify;
 mod open;
 mod record;
+mod replay;
 mod segmenter;
 mod setup;
 mod stopped;
 mod switch;
 mod sys;
 mod tray;
+mod tune;
 mod vosk;
 
 use std::io::IsTerminal as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use config::{Action, Config};
@@ -34,6 +36,8 @@ use zbus::Connection;
 const USAGE: &str = "\
 usage: voicy
        voicy config
+       voicy tune [folder]
+       voicy replay <folder>
        voicy setup [--remove] [--yes]
        voicy --version
 
@@ -43,6 +47,11 @@ in ~/.config/voicy/config.toml, written on first run.
 
 voicy            listen, with a tray icon to stop, listen again, or quit
 config           edit the config in $VISUAL or $EDITOR, then check it
+tune             record you saying each phrase, then talking, and suggest the
+                 settings that hear you best; on a folder of recordings, only
+                 suggest
+replay           play a folder of recordings to voicy, with no action, and
+                 count its mistakes
 setup            copy voicy to ~/.local/bin, and run it with each desktop
                  session (systemd user service); --remove undoes it";
 
@@ -53,6 +62,8 @@ enum Mode {
     Version,
     Setup(setup::Options),
     Config,
+    Tune(Option<PathBuf>),
+    Replay(PathBuf),
     Listen,
 }
 
@@ -84,6 +95,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Mode, String> {
         [] => Ok(Mode::Listen),
         ["-V" | "--version"] => Ok(Mode::Version),
         ["config"] => Ok(Mode::Config),
+        ["tune"] => Ok(Mode::Tune(None)),
+        ["tune", dir] if !dir.starts_with('-') => Ok(Mode::Tune(Some(dir.into()))),
+        ["replay", dir] if !dir.starts_with('-') => Ok(Mode::Replay(dir.into())),
         ["setup", options @ ..] => {
             setup::Options::parse(options.iter().map(|&option| option.to_owned())).map(Mode::Setup)
         }
@@ -92,7 +106,6 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Mode, String> {
 }
 
 fn main() {
-    single_heap();
     let mode = parse_args(std::env::args().skip(1)).unwrap_or_else(|message| {
         eprintln!("{message}");
         std::process::exit(2);
@@ -108,7 +121,12 @@ fn main() {
         }
         Mode::Setup(options) => setup::run(&options).map_err(|e| format!("setup: {e}")),
         Mode::Config => edit::run(&Config::default_path()),
-        Mode::Listen => run(&Config::default_path()),
+        Mode::Tune(dir) => tune::run(&Config::default_path(), dir),
+        Mode::Replay(dir) => replay::run(&Config::default_path(), &dir),
+        Mode::Listen => {
+            single_heap();
+            run(&Config::default_path())
+        }
     };
     if let Err(message) = result {
         eprintln!("voicy: {message}");
@@ -252,7 +270,20 @@ fn listen(config: &Path, bus: &Connection, requests: &tray::Requests) -> Result<
         switcher: Some(switch::Switcher::new(kwin)),
         opener,
     };
-    let mut ears = Ears::new(respond)?;
+    let started = Instant::now();
+    let (mut ears, left_out) = Ears::new(respond)?;
+    warn(&left_out);
+    eprintln!(
+        "vosk loaded in {:.1}s; {} phrases",
+        started.elapsed().as_secs_f32(),
+        ears.vosk.phrases().len()
+    );
+    ears.recorder = config.debug.record_dir.clone().and_then(|dir| {
+        Recorder::new(dir.clone())
+            .inspect(|_| eprintln!("recording each decoded segment into {}", dir.display()))
+            .inspect_err(|message| eprintln!("warning: not recording: {message}"))
+            .ok()
+    });
     let (_stream, name, lag, frames) = audio::microphone(
         config.listen.microphone.as_deref(),
         || requests.interrupting(),
@@ -262,12 +293,28 @@ fn listen(config: &Path, bus: &Connection, requests: &tray::Requests) -> Result<
 
     let (listening, cpu_at_start) = (Instant::now(), cpu_time());
     for frame in frames {
-        if let Some(line) = ears.hear(&frame, lag.get()) {
-            println!("{:7.1}s  {line}", listening.elapsed().as_secs_f32());
+        if let Some(heard) = ears.hear(&frame, lag.get()) {
+            println!("{:7.1}s  {}", listening.elapsed().as_secs_f32(), heard.line);
         }
     }
     eprintln!("{}", ears.stats.report(listening, cpu_at_start));
     Ok(())
+}
+
+fn warn(messages: &[String]) {
+    for message in messages {
+        eprintln!("warning: {message}");
+    }
+}
+
+/// What voicy did at the end of a speech, or before it.
+struct Heard {
+    /// For the log.
+    line: String,
+    /// The command obeyed, by its index in the config.
+    obeyed: Option<usize>,
+    /// Whether the speech was decoded, not dropped by the filter.
+    decoded: bool,
 }
 
 /// Frames to commands: speech detection, segments, filter, Vosk, response. Vosk
@@ -286,44 +333,36 @@ struct Ears<'a> {
 }
 
 impl<'a> Ears<'a> {
-    fn new(respond: Respond<'a>) -> Result<Self, String> {
+    /// Also returns why some phrases can't be heard.
+    fn new(respond: Respond<'a>) -> Result<(Self, Vec<String>), String> {
         let config = respond.config;
-        let started = Instant::now();
         let (vosk, left_out) = vosk::Vosk::load(config.phrases(), config.listen.gain)?;
-        for message in left_out {
-            eprintln!("warning: {message}");
-        }
-        eprintln!(
-            "vosk loaded in {:.1}s; {} phrases",
-            started.elapsed().as_secs_f32(),
-            vosk.phrase_count()
-        );
-        let recorder = config.debug.record_dir.clone().and_then(|dir| {
-            Recorder::new(dir.clone())
-                .inspect(|_| eprintln!("recording each decoded segment into {}", dir.display()))
-                .inspect_err(|message| eprintln!("warning: not recording: {message}"))
-                .ok()
-        });
-        Ok(Self {
+        let ears = Self {
             respond,
-            recorder,
+            recorder: None,
             vosk,
             detector: earshot::Detector::default(),
-            segmenter: Segmenter::new(
-                config.listen.early_silence,
-                config.listen.end_silence,
-                config.listen.min_speech,
-            ),
+            segmenter: segmenter(&config.listen),
             eager: Eager::default(),
             obeyed: None,
             stats: Stats::default(),
-        })
+        };
+        Ok((ears, left_out))
+    }
+
+    /// Forgets all it heard, as if new, but keeps the loaded model.
+    fn forget(&mut self) {
+        self.vosk.forget();
+        self.detector.reset();
+        self.segmenter = segmenter(&self.respond.config.listen);
+        self.eager = Eager::default();
+        self.obeyed = None;
     }
 
     /// Takes the next frame, which came `lag` late from the microphone. Responds
     /// to a command as soon as it is sure of it, to anything else at the end of
-    /// its segment, and returns what it did, for the log.
-    fn hear(&mut self, frame: &Frame, lag: Duration) -> Option<String> {
+    /// its segment, and returns what it did.
+    fn hear(&mut self, frame: &Frame, lag: Duration) -> Option<Heard> {
         if let Some(recorder) = &mut self.recorder {
             recorder.push(frame);
         }
@@ -354,7 +393,11 @@ impl<'a> Ears<'a> {
                 return None;
             }
             self.vosk.forget();
-            return Some(format!("{}  -> ignored: {reason}", head()));
+            return Some(Heard {
+                line: format!("{}  -> ignored: {reason}", head()),
+                obeyed: None,
+                decoded: false,
+            });
         }
         let silence = match moment {
             Moment::Speech if listen.while_speaking && self.eager.is_due(segment.speech) => {
@@ -414,17 +457,37 @@ impl<'a> Ears<'a> {
         if ended && acted {
             self.segmenter.forget_speech();
         }
-        Some(line)
+        Some(Heard {
+            line,
+            obeyed: decision.command.filter(|_| acted),
+            decoded: true,
+        })
     }
+}
+
+fn segmenter(listen: &config::Listen) -> Segmenter {
+    Segmenter::new(listen.early_silence, listen.end_silence, listen.min_speech)
 }
 
 /// What voicy does with what it heard.
 struct Respond<'a> {
     config: &'a Config,
-    /// None in tests: only says what it would do.
+    /// None to only say what it would do: tests, `voicy replay`.
     switcher: Option<switch::Switcher>,
     notifier: Option<Notifier>,
     opener: open::Opener,
+}
+
+impl<'a> Respond<'a> {
+    /// Does nothing, and shows nothing.
+    fn nothing(config: &'a Config) -> Self {
+        Self {
+            config,
+            switcher: None,
+            notifier: None,
+            opener: open::Opener::default(),
+        }
+    }
 }
 
 impl Respond<'_> {
@@ -605,6 +668,9 @@ mod tests {
         assert!(matches!(mode("setup --yes"), Ok(Mode::Setup(_))));
         assert_eq!(mode("setup --help"), Ok(Mode::Help));
         assert_eq!(mode("config"), Ok(Mode::Config));
+        assert_eq!(mode("tune"), Ok(Mode::Tune(None)));
+        assert_eq!(mode("tune a"), Ok(Mode::Tune(Some("a".into()))));
+        assert_eq!(mode("replay a"), Ok(Mode::Replay("a".into())));
     }
 
     #[test]
@@ -613,28 +679,13 @@ mod tests {
             "--loud",
             "a.wav",
             "setup --loud",
+            "tune --loud",
+            "replay",
             "--version x",
             "--no-tray",
         ] {
             assert!(mode(line).is_err(), "{line}");
         }
-    }
-
-    /// A WAV file's frames, with a second of silence on each side so that its
-    /// speech starts and ends as a segment. 16 kHz mono 16-bit only.
-    fn wav_frames(path: &str) -> Vec<Frame> {
-        let reader = hound::WavReader::open(path).unwrap();
-        let spec = reader.spec();
-        assert_eq!(
-            (spec.channels, spec.sample_rate, spec.bits_per_sample),
-            (1, segmenter::SAMPLE_RATE, 16),
-            "{path}"
-        );
-        let silence = vec![0; segmenter::SAMPLE_RATE as usize];
-        let mut samples = silence.clone();
-        samples.extend(reader.into_samples::<i16>().map(Result::unwrap));
-        samples.extend(silence);
-        samples.as_chunks::<{ segmenter::FRAME }>().0.to_vec()
     }
 
     const RECORDINGS: [(&str, &str); 6] = [
@@ -649,7 +700,7 @@ mod tests {
 
     fn recording(name: &str) -> Vec<Frame> {
         let dir = env!("CARGO_MANIFEST_DIR");
-        wav_frames(&format!("{dir}/tests/recordings/{name}.wav"))
+        replay::frames(Path::new(&format!("{dir}/tests/recordings/{name}.wav"))).unwrap()
     }
 
     fn default_config() -> Config {
@@ -658,15 +709,10 @@ mod tests {
 
     /// Ears that only say what they would do.
     fn ears(config: &Config) -> Ears<'_> {
-        Ears::new(Respond {
-            config,
-            switcher: None,
-            notifier: None,
-            opener: open::Opener::default(),
-        })
-        .unwrap()
+        Ears::new(Respond::nothing(config)).unwrap().0
     }
 
+    /// What each speech gave, as the log says it.
     fn hear_all<'f>(
         ears: &mut Ears<'_>,
         frames: impl IntoIterator<Item = &'f Frame>,
@@ -674,6 +720,7 @@ mod tests {
         frames
             .into_iter()
             .filter_map(|frame| ears.hear(frame, Duration::ZERO))
+            .map(|heard| heard.line)
             .collect()
     }
 
@@ -718,7 +765,8 @@ mod tests {
         let mut frames = command.iter();
         let line = frames
             .find_map(|frame| ears.hear(frame, Duration::ZERO))
-            .unwrap();
+            .unwrap()
+            .line;
         assert!(line.contains("-> ACTION go terminal "), "{line}");
         assert!(frames.len() > 0, "before the end");
         // Straight to the speech, then its trailing silence: the segment ends.
