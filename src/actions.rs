@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::Steps;
 use crate::config::{self, Action, Config};
 use crate::keyboard::Keyboard;
+use crate::notify::Alerts;
 use crate::open::Opener;
 use crate::switch::Switcher;
 use crate::sys;
@@ -23,6 +24,14 @@ struct Tools {
     keyboard: Option<Keyboard>,
     /// voicy no longer listens.
     stopped: AtomicBool,
+    alerts: Alerts,
+}
+
+/// Why a command's actions aren't all done.
+enum Unfinished<'a> {
+    /// voicy stopped listening before this one.
+    Stopped(&'a Action),
+    Failed(&'a Action, String),
 }
 
 impl Drop for Actor {
@@ -32,7 +41,7 @@ impl Drop for Actor {
 }
 
 impl Actor {
-    pub fn new(config: &Config, switcher: Switcher, opener: Opener) -> Self {
+    pub fn new(config: &Config, switcher: Switcher, opener: Opener, alerts: Alerts) -> Self {
         let presses = config.any_action(|action| matches!(action, Action::Keys(_)));
         let keyboard = presses.then(Keyboard::new).and_then(|keyboard| {
             keyboard
@@ -45,6 +54,7 @@ impl Actor {
             opener,
             keyboard,
             stopped: AtomicBool::new(false),
+            alerts,
         }))
     }
 
@@ -59,22 +69,26 @@ impl Actor {
             let name = command.first_phrase();
             match done {
                 Ok(()) => println!("          {name}: done{steps}"),
-                Err(message) => eprintln!("{name}: {message}"),
+                Err(Unfinished::Stopped(action)) => eprintln!("{name}: stopped before: {action}"),
+                Err(Unfinished::Failed(action, why)) => {
+                    eprintln!("{name}: failed at: {action}");
+                    tools.alerts.failed(&action.to_string(), &why);
+                }
             }
         });
     }
 }
 
 impl Tools {
-    fn act(&self, actions: &[Action], steps: &mut Steps) -> Result<(), String> {
+    fn act<'a>(&self, actions: &'a [Action], steps: &mut Steps) -> Result<(), Unfinished<'a>> {
         for (n, action) in actions.iter().enumerate() {
             if self.stopped.load(Ordering::Relaxed) {
-                return Err(format!("stopped before: {action}"));
+                return Err(Unfinished::Stopped(action));
             }
             let last = n + 1 == actions.len();
             steps
                 .time(action.name(), || self.one(action, last))
-                .map_err(|message| format!("{action}: {message}"))?;
+                .map_err(|why| Unfinished::Failed(action, why))?;
         }
         Ok(())
     }
@@ -90,14 +104,17 @@ impl Tools {
                 self.switcher.wait_for_front(app, class.as_deref())
             }
             Action::Open(url) => {
-                self.opener.open(url, &self.switcher)?;
+                self.opener.open(url, &self.switcher, &self.alerts)?;
                 match &self.opener.browser {
                     Some(browser) if !last => self.switcher.wait_for_front(browser, None),
                     _ => Ok(()),
                 }
             }
-            Action::Run(command) if last => sys::spawn(&mut shell(command)),
-            Action::Run(command) => sys::run(&mut shell(command)),
+            Action::Run(command) if last => sys::spawn(
+                &mut shell(command),
+                self.alerts.on_failure(action.to_string()),
+            ),
+            Action::Run(command) => sys::wait(&mut shell(command)),
             Action::Keys(chord) => {
                 let keyboard = self.keyboard.as_ref().ok_or("no virtual keyboard")?;
                 keyboard.press(chord)

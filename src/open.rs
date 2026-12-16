@@ -3,6 +3,7 @@
 use std::process::Command;
 
 use crate::config::{Action, Config};
+use crate::notify::Alerts;
 use crate::switch::{Switcher, desktop_entry};
 use crate::sys;
 
@@ -24,7 +25,7 @@ impl Opener {
 
     /// Raises the browser's most recent window, then opens `url`: the browser
     /// opens it there, in front. A browser that isn't running starts in front.
-    pub fn open(&self, url: &str, switcher: &Switcher) -> Result<(), String> {
+    pub fn open(&self, url: &str, switcher: &Switcher, alerts: &Alerts) -> Result<(), String> {
         // Without an activation token, which voicy hasn't got, KWin won't let
         // the browser come forward by itself on Wayland.
         if let Some(browser) = &self.browser
@@ -35,8 +36,9 @@ impl Opener {
         // kde-open starts a browser in a systemd scope of its own, as kstart
         // does, so that it outlives voicy's service. xdg-open runs it as
         // voicy's child unless it knows the desktop is KDE.
-        sys::spawn_quiet(Command::new("kde-open").arg(url))
-            .or_else(|_| sys::spawn_quiet(Command::new("xdg-open").arg(url)))
+        let failed = || alerts.on_failure(format!("open {url}"));
+        sys::spawn_quiet(Command::new("kde-open").arg(url), failed())
+            .or_else(|_| sys::spawn_quiet(Command::new("xdg-open").arg(url), failed()))
     }
 }
 

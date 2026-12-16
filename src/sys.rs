@@ -4,7 +4,7 @@ use std::fmt::Display;
 use std::io::{BufRead as _, Write as _};
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 
 /// `$HOME`.
 pub fn home() -> PathBuf {
@@ -44,12 +44,25 @@ pub fn write(path: &Path, text: &str) -> Result<(), String> {
     std::fs::write(path, text).map_err(at(path))
 }
 
-/// Runs a command to its end; an error unless it succeeds.
+/// Runs a command to its end; an error, which names it, unless it succeeds.
 pub fn run(command: &mut Command) -> Result<(), String> {
+    wait(command).map_err(|e| format!("{command:?}: {e}"))
+}
+
+/// [`run`], but the error doesn't name the command.
+pub fn wait(command: &mut Command) -> Result<(), String> {
     match command.status() {
         Ok(status) if status.success() => Ok(()),
-        Ok(status) => Err(format!("{command:?} failed: {status}")),
-        Err(e) => Err(format!("{command:?}: {e}")),
+        Ok(status) => Err(reason(status)),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn reason(status: ExitStatus) -> String {
+    match status.code() {
+        // The shell's.
+        Some(127) => "command not found".into(),
+        _ => status.to_string(),
     }
 }
 
@@ -62,14 +75,19 @@ pub fn detach(command: &mut Command) -> &mut Command {
         .process_group(0)
 }
 
-/// Starts a command without waiting for it; a failure is reported when it
-/// exits.
-pub fn spawn(command: &mut Command) -> Result<(), String> {
+/// Starts a command without waiting for it; `failed` is told why if it exits
+/// with an error.
+pub fn spawn(
+    command: &mut Command,
+    failed: impl FnOnce(&str) + Send + 'static,
+) -> Result<(), String> {
     let mut child = command.spawn().map_err(|e| format!("{command:?}: {e}"))?;
     let name = format!("{command:?}");
     // Reaps it, whenever it exits.
     std::thread::spawn(move || match child.wait() {
-        Ok(status) if !status.success() => eprintln!("{name} failed: {status}"),
+        // Ended by a signal: closed, by the user or the end of the session.
+        Ok(status) if status.code().is_none() => eprintln!("{name}: {status}"),
+        Ok(status) if !status.success() => failed(&reason(status)),
         _ => {}
     });
     Ok(())
@@ -77,8 +95,11 @@ pub fn spawn(command: &mut Command) -> Result<(), String> {
 
 /// [`spawn`], detached, and without its errors: for the Qt tools, which make
 /// noise there.
-pub fn spawn_quiet(command: &mut Command) -> Result<(), String> {
-    spawn(detach(command).stderr(Stdio::null()))
+pub fn spawn_quiet(
+    command: &mut Command,
+    failed: impl FnOnce(&str) + Send + 'static,
+) -> Result<(), String> {
+    spawn(detach(command).stderr(Stdio::null()), failed)
 }
 
 /// Asks a yes or no question on the terminal; Enter answers `default`, and
@@ -99,4 +120,26 @@ pub fn ask(question: &str, default: bool) -> Result<bool, String> {
         "" => default,
         answer => matches!(answer.to_lowercase().as_str(), "y" | "yes"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use super::*;
+
+    #[test]
+    fn only_an_error_exit_is_a_failure() {
+        // Err once the command ended without calling `failed`.
+        let failure = |script: &str| {
+            let (tx, told) = mpsc::channel();
+            let failed = move |why: &str| tx.send(why.to_string()).unwrap();
+            spawn(Command::new("sh").args(["-c", script]), failed).unwrap();
+            told.recv()
+        };
+        assert_eq!(failure("exit 3").unwrap(), "exit status: 3");
+        assert_eq!(failure("exit 127").unwrap(), "command not found");
+        assert!(failure("exit 0").is_err());
+        assert!(failure("kill $$").is_err());
+    }
 }

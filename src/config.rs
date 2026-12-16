@@ -55,7 +55,7 @@ pub struct Listen {
     ///
     /// Or a PulseAudio/PipeWire source name, which wins over the sound
     /// settings: list them with `pactl list short sources`. voicy waits 10 s
-    /// for a name it can't find, then stops, with the list in its log: Listen,
+    /// for a name it can't find, then stops, and notifies the list: Listen,
     /// in the tray, tries again. If that microphone goes away while voicy
     /// listens, `PipeWire` moves voicy to the default one.
     ///
@@ -145,6 +145,9 @@ impl Default for Listen {
 /// What voicy shows on a command: the action, e.g. "Switch to Firefox", or a
 /// question when it heard the command too unsure (`min_confidence`): "Switch to
 /// Claude?". Anything else it hears shows nothing. A command may have its own.
+///
+/// Errors (an action that fails, voicy that stops listening) always show, as
+/// desktop notifications, whatever the settings here.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Notification {
@@ -365,9 +368,10 @@ struct RawAction {
     /// between them.
     #[schemars(with = "String")]
     open: Option<String>,
-    /// Runs a shell command (sh), e.g. "murmure --transcription". Its errors go
-    /// to voicy's log. The next action waits for it to end: to start an app that
-    /// stays open, end it with &.
+    /// Runs a shell command (sh), e.g. "murmure --transcription". What it
+    /// prints as errors goes to voicy's log; if it exits with an error, a
+    /// notification says so. The next action waits for it to end: to start an
+    /// app that stays open, end it with &.
     #[schemars(with = "String")]
     run: Option<String>,
     /// Presses keys, in the window in front: "enter", "alt+f4",

@@ -1,10 +1,10 @@
 //! 16 kHz mono frames, from the microphone.
 
 use std::fmt::Write as _;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::time::Duration;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
@@ -27,15 +27,54 @@ impl Lag {
     }
 }
 
+/// How long no audio may follow an error: cpal retries most of them, for ever.
+const GIVE_UP: Duration = Duration::from_secs(2);
+
+/// The stream's last error, unless audio came since.
+#[derive(Default)]
+struct Failure(Mutex<Option<String>>);
+
+impl Failure {
+    /// Logs only the first: cpal may retry in a tight loop.
+    fn set(&self, error: String) {
+        let mut last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if last.is_none() {
+            eprintln!("audio: {error}");
+        }
+        *last = Some(error);
+    }
+
+    fn clear(&self) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    fn get(&self) -> Option<String> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+/// An open microphone.
+pub struct Microphone<F> {
+    /// Must be kept alive.
+    pub stream: cpal::Stream,
+    /// The device's.
+    pub name: String,
+    /// How late its audio comes.
+    pub lag: Arc<Lag>,
+    pub frames: F,
+}
+
 /// Opens `microphone`, a `PulseAudio` source name, or the default one, asking
-/// for blocks of `buffer`. Returns the stream, which must be kept alive, the
-/// device's name, how late its audio comes, and its frames, which end once
-/// `stop` says so.
+/// for blocks of `buffer`. Its frames end once `stop` says so, or with an error
+/// if the microphone stops.
 pub fn microphone(
     microphone: Option<&str>,
     stop: impl Fn() -> bool,
     buffer: Duration,
-) -> Result<(cpal::Stream, String, Arc<Lag>, impl Iterator<Item = Frame>), String> {
+) -> Result<Microphone<impl Iterator<Item = Result<Frame, String>>>, String> {
     let device = match microphone {
         // The pulseaudio feature makes PulseAudio the default host: keep ALSA's default.
         None => cpal::host_from_id(cpal::HostId::Alsa)
@@ -49,6 +88,7 @@ pub fn microphone(
         .map_or_else(|_| "default".into(), |d| d.name().to_string());
     let lag = Arc::new(Lag::default());
     let (tx, rx) = mpsc::sync_channel::<Frame>(256);
+    let failure = Arc::new(Failure::default());
     let open = |buffer_size| {
         let config = cpal::StreamConfig {
             channels: 1,
@@ -56,10 +96,12 @@ pub fn microphone(
             buffer_size,
         };
         let (lag, tx) = (Arc::clone(&lag), tx.clone());
+        let (passed, failed) = (Arc::clone(&failure), Arc::clone(&failure));
         let mut pending: Vec<i16> = Vec::with_capacity(2 * FRAME);
         device.build_input_stream::<i16, _, _>(
             config,
             move |data: &[i16], info: &cpal::InputCallbackInfo| {
+                passed.clear();
                 let at = info.timestamp();
                 let block = data.len() as u64 * 1_000_000 / u64::from(SAMPLE_RATE);
                 lag.set(Duration::from_micros(block) + at.callback.duration_since(at.capture));
@@ -70,7 +112,7 @@ pub fn microphone(
                 }
                 pending.drain(..whole);
             },
-            |e| eprintln!("audio: {e}"),
+            move |e| failed.set(e.to_string()),
             None,
         )
     };
@@ -84,19 +126,44 @@ pub fn microphone(
     drop(tx); // the stream holds its own: frames end if it goes
     stream.play().map_err(|e| e.to_string())?;
 
-    let frames = std::iter::from_fn(move || {
+    Ok(Microphone {
+        stream,
+        name,
+        lag,
+        frames: frames(rx, failure, stop, GIVE_UP),
+    })
+}
+
+/// The frames received, until `stop` says so, or an error once the stream is
+/// gone, or has failed and sent nothing for `give_up`.
+fn frames(
+    rx: Receiver<Frame>,
+    failure: Arc<Failure>,
+    stop: impl Fn() -> bool,
+    give_up: Duration,
+) -> impl Iterator<Item = Result<Frame, String>> {
+    let stopped = |why: Option<String>| {
+        let why = why.map_or_default(|why| format!(": {why}"));
+        Some(Err(format!("the microphone stopped{why}")))
+    };
+    std::iter::from_fn(move || {
+        let asked = Instant::now();
         loop {
             if stop() {
                 return None;
             }
             match rx.recv_timeout(Duration::from_millis(100)) {
-                Ok(frame) => return Some(frame),
-                Err(RecvTimeoutError::Disconnected) => return None,
-                Err(RecvTimeoutError::Timeout) => {}
+                Ok(frame) => return Some(Ok(frame)),
+                Err(RecvTimeoutError::Disconnected) => return stopped(failure.get()),
+                Err(RecvTimeoutError::Timeout) => {
+                    let why = failure.get();
+                    if why.is_some() && asked.elapsed() >= give_up {
+                        return stopped(why);
+                    }
+                }
             }
         }
-    });
-    Ok((stream, name, lag, frames))
+    })
 }
 
 /// [`named`], tried for a few seconds: at login, a source may show up after voicy.
@@ -144,4 +211,32 @@ fn named(source: &str) -> Result<cpal::Device, String> {
 fn samples_in(duration: Duration) -> u32 {
     let samples = duration.as_micros() * u128::from(SAMPLE_RATE) / 1_000_000;
     u32::try_from(samples).unwrap_or(u32::MAX).max(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lasting_failure_ends_the_frames() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let failure = Arc::new(Failure::default());
+        let mut frames = frames(rx, Arc::clone(&failure), || false, Duration::ZERO);
+        failure.set("I/O error".into());
+        // Audio comes again: the error was passing.
+        failure.clear();
+        tx.send([0; FRAME]).unwrap();
+        assert!(frames.next().unwrap().is_ok());
+        failure.set("I/O error".into());
+        assert_eq!(
+            frames.next().unwrap().unwrap_err(),
+            "the microphone stopped: I/O error"
+        );
+        failure.clear();
+        drop(tx);
+        assert_eq!(
+            frames.next().unwrap().unwrap_err(),
+            "the microphone stopped"
+        );
+    }
 }

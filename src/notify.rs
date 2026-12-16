@@ -5,6 +5,9 @@
 //! nowhere; voicy checks, when it starts listening, that something answers.
 //! A desktop notification expires by itself, after `duration`. Plasma has no
 //! setting for its display: voicy has `KWin` close it.
+//!
+//! Errors are always desktop notifications: there is more to read, and they
+//! stay in the history.
 
 use std::collections::HashMap;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -30,6 +33,68 @@ for (const w of workspace.stackingOrder) {
     }
 }
 "#;
+
+/// Says what went wrong, in the log and in a desktop notification.
+#[derive(Clone)]
+pub struct Alerts {
+    bus: Connection,
+}
+
+impl Alerts {
+    pub fn new(bus: Connection) -> Self {
+        Self { bus }
+    }
+
+    /// voicy couldn't do `what`, e.g. "switch to firefox".
+    pub fn failed(&self, what: &str, why: &str) {
+        eprintln!("failed to {what}: {why}");
+        self.show(Urgency::Normal, &format!("Failed to {what}"), why);
+    }
+
+    /// [`Self::failed`], for later: told why once known.
+    pub fn on_failure(&self, what: String) -> impl FnOnce(&str) + Send + use<> {
+        let alerts = self.clone();
+        move |why| alerts.failed(&what, why)
+    }
+
+    /// voicy no longer listens: shown until the user closes it.
+    pub fn stopped(&self, why: &str) {
+        eprintln!("voicy: {why}");
+        self.show(Urgency::Critical, "voicy stopped listening", why);
+    }
+
+    fn show(&self, urgency: Urgency, summary: &str, body: &str) {
+        let hints = HashMap::from([("urgency", Value::from(urgency as u8))]);
+        let sent = desktop_notification(
+            &self.bus,
+            "dialog-error",
+            (summary, &escaped(body)),
+            hints,
+            SERVER_DURATION,
+        );
+        if let Err(e) = sent {
+            eprintln!("notification: {e}");
+        }
+    }
+}
+
+/// As the notification specification numbers them.
+#[derive(Clone, Copy)]
+enum Urgency {
+    Low = 0,
+    Normal = 1,
+    Critical = 2,
+}
+
+/// The notification server chooses how long to show it.
+const SERVER_DURATION: i32 = -1;
+
+/// A notification's body is markup.
+fn escaped(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
 
 pub struct Notifier {
     bus: Connection,
@@ -107,16 +172,10 @@ impl Notifier {
                 // Transient: it stays out of the history.
                 let hints = HashMap::from([
                     ("transient", Value::from(true)),
-                    ("urgency", Value::from(0_u8)),
+                    ("urgency", Value::from(Urgency::Low as u8)),
                 ]);
                 let timeout = i32::try_from(how.duration.as_millis()).unwrap_or(i32::MAX);
-                let no_actions: &[&str] = &[];
-                send(
-                    &self.bus,
-                    (NOTIFICATIONS, "/org/freedesktop/Notifications"),
-                    (NOTIFICATIONS, "Notify"),
-                    &("voicy", 0_u32, icon, text, "", no_actions, hints, timeout),
-                )
+                desktop_notification(&self.bus, icon, (text, ""), hints, timeout)
             }
         };
         if let Err(e) = sent {
@@ -205,6 +264,24 @@ fn has_owner(bus: &Connection, name: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn desktop_notification(
+    bus: &Connection,
+    icon: &str,
+    (summary, body): (&str, &str),
+    hints: HashMap<&str, Value<'_>>,
+    timeout: i32,
+) -> zbus::Result<()> {
+    let no_actions: &[&str] = &[];
+    send(
+        bus,
+        (NOTIFICATIONS, "/org/freedesktop/Notifications"),
+        (NOTIFICATIONS, "Notify"),
+        &(
+            "voicy", 0_u32, icon, summary, body, no_actions, hints, timeout,
+        ),
+    )
+}
+
 /// Calls a D-Bus method, without waiting for its reply.
 fn send<B>(
     bus: &Connection,
@@ -263,6 +340,11 @@ mod tests {
                 "Switch to voicy-test-no-such-app".into()
             )
         );
+    }
+
+    #[test]
+    fn an_error_is_not_markup() {
+        assert_eq!(escaped("a <b> && c"), "a &lt;b&gt; &amp;&amp; c");
     }
 
     #[test]

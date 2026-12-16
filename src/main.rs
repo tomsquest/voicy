@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use actions::Actor;
 use config::Config;
 use eager::{Eager, Look};
-use notify::Notifier;
+use notify::{Alerts, Notifier};
 use record::Recorder;
 use segmenter::{Frame, Moment, Segment, Segmenter};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
@@ -175,6 +175,7 @@ impl Stats {
 fn run(config: &Path) -> Result<(), String> {
     // First: another voicy may be running, and this one must then do nothing.
     let bus = switch::session_bus()?;
+    let alerts = Alerts::new(bus.clone());
     let requests = tray::Requests::default();
     // SIGTERM, systemd's stop, quits as Quit does: the session ends cleanly,
     // and the recordings it holds are written.
@@ -195,7 +196,7 @@ fn run(config: &Path) -> Result<(), String> {
             }
         }
     });
-    let tray = tray::spawn(requests.clone(), config.to_path_buf())
+    let tray = tray::spawn(requests.clone(), config.to_path_buf(), alerts.clone())
         .inspect_err(|message| eprintln!("warning: {message}"))
         .ok();
     let show = |listening: bool| {
@@ -218,15 +219,19 @@ fn run(config: &Path) -> Result<(), String> {
         listening = still;
         if listening {
             show(true);
-            let listened = listen(config, &bus, &requests);
+            let listened = listen(config, &bus, &alerts, &requests);
             release_memory();
             show(false);
             if tray.is_none() && !requests.interrupting() {
-                // An error, for systemd to restart voicy.
-                return listened.and(Err("the microphone stopped".into()));
+                // An error, for systemd to restart voicy. Not notified: it
+                // would be again at each restart, every 5 s.
+                return listened;
             }
-            if let Err(message) = listened {
-                eprintln!("voicy: {message}");
+            match listened {
+                // Asked to stop meanwhile: the user knows.
+                Err(message) if requests.interrupting() => eprintln!("voicy: {message}"),
+                Err(message) => alerts.stopped(&message),
+                Ok(()) => {}
             }
             eprintln!("stopped");
         }
@@ -264,14 +269,24 @@ fn after(listening: bool, requests: impl IntoIterator<Item = Request>) -> Option
 
 /// One listening session, on the microphone until a request interrupts it:
 /// loads the config and Vosk, and frees them when done.
-fn listen(config: &Path, bus: &Connection, requests: &tray::Requests) -> Result<(), String> {
+fn listen(
+    config: &Path,
+    bus: &Connection,
+    alerts: &Alerts,
+    requests: &tray::Requests,
+) -> Result<(), String> {
     let config = Config::load(config)?;
     let opener = open::Opener::new(&config);
     let kwin = kwin::Kwin::new(bus.clone())?;
     let respond = Respond {
         config: &config,
         notifier: Notifier::new(&config, &kwin, opener.browser.as_deref()),
-        actor: Some(Actor::new(&config, switch::Switcher::new(kwin), opener)),
+        actor: Some(Actor::new(
+            &config,
+            switch::Switcher::new(kwin),
+            opener,
+            alerts.clone(),
+        )),
     };
     let started = Instant::now();
     let (mut ears, left_out) = Ears::new(respond)?;
@@ -287,7 +302,12 @@ fn listen(config: &Path, bus: &Connection, requests: &tray::Requests) -> Result<
             .inspect_err(|message| eprintln!("warning: not recording: {message}"))
             .ok()
     });
-    let (_stream, name, lag, frames) = audio::microphone(
+    let audio::Microphone {
+        stream: _stream,
+        name,
+        lag,
+        mut frames,
+    } = audio::microphone(
         config.listen.microphone.as_deref(),
         || requests.interrupting(),
         config.listen.buffer,
@@ -295,13 +315,14 @@ fn listen(config: &Path, bus: &Connection, requests: &tray::Requests) -> Result<
     eprintln!("listening on {name}");
 
     let (listening, cpu_at_start) = (Instant::now(), cpu_time());
-    for frame in frames {
-        if let Some(heard) = ears.hear(&frame, lag.get()) {
+    let ended = frames.try_for_each(|frame| {
+        if let Some(heard) = ears.hear(&frame?, lag.get()) {
             println!("{:7.1}s  {}", listening.elapsed().as_secs_f32(), heard.line);
         }
-    }
+        Ok(())
+    });
     eprintln!("{}", ears.stats.report(listening, cpu_at_start));
-    Ok(())
+    ended
 }
 
 fn warn(messages: &[String]) {

@@ -35,6 +35,8 @@ microphone (cpal) -> earshot VAD -> segments -> filter -> Vosk, the config's phr
 - **Notification**: what the command does, "Switch to Firefox", in Plasma's
   on-screen display or a desktop notification; a question when a command
   was almost heard.
+- **Errors**: an action that fails, or a config or microphone that stops voicy
+  from listening, always shows a desktop notification, with the reason.
 
 Each line of the log ends with what each step took after the end of speech,
 e.g. `mic 43 + silence 48 + decode 6 + notify 0 = 97 ms`, with `silence 0` when

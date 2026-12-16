@@ -7,8 +7,8 @@
 //
 // Edit it with `voicy config`, which checks it and has voicy read it again.
 // Edited otherwise, it applies at the next Listen from the tray icon, or
-// `systemctl --user reload voicy`. A mistake stops voicy from listening, and is
-// reported with its line.
+// `systemctl --user reload voicy`. A mistake stops voicy from listening: a
+// notification says where it is.
 //
 // Each line of voicy's log (journalctl --user -u voicy -f) ends with what each
 // step took after you stopped speaking, e.g.
@@ -46,7 +46,8 @@
     "min_gap_ms": 500
   },
 
-  // What voicy shows on a command, e.g. "Switch to Firefox".
+  // What voicy shows on a command, e.g. "Switch to Firefox". Errors always
+  // show, as desktop notifications.
   "notification": {
     "enabled": true,
     // "kde": Plasma's on-screen display, as for the volume. "freedesktop": a

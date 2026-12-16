@@ -223,7 +223,12 @@ fn record(config: &Config) -> Result<PathBuf, String> {
         return Err("nothing recorded".into());
     }
     record::create_dir(&dir)?;
-    let (_stream, name, _, mut frames) = audio::microphone(
+    let audio::Microphone {
+        stream: _stream,
+        name,
+        mut frames,
+        ..
+    } = audio::microphone(
         config.listen.microphone.as_deref(),
         || false,
         config.listen.buffer,
@@ -270,7 +275,7 @@ fn record(config: &Config) -> Result<PathBuf, String> {
 /// One take of a phrase, added to `samples`; shows whether voicy heard it.
 /// False when no speech came.
 fn said(
-    frames: &mut impl Iterator<Item = Frame>,
+    frames: &mut impl Iterator<Item = Result<Frame, String>>,
     ears: &mut Ears<'_>,
     command: usize,
     samples: &mut Vec<i16>,
@@ -299,14 +304,14 @@ fn said(
 
 /// Feeds `ears` for at most `time`, until `done` says so.
 fn listen(
-    frames: &mut impl Iterator<Item = Frame>,
+    frames: &mut impl Iterator<Item = Result<Frame, String>>,
     ears: &mut Ears<'_>,
     time: Duration,
     mut done: impl FnMut(&Frame, Option<Heard>) -> bool,
 ) -> Result<(), String> {
     let mut listened = Duration::ZERO;
     while listened < time {
-        let frame = frames.next().ok_or("the microphone stopped")?;
+        let frame = frames.next().ok_or("the microphone stopped")??;
         listened += FRAME_DURATION;
         if done(&frame, ears.hear(&frame, Duration::ZERO)) {
             break;

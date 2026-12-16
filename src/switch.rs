@@ -13,6 +13,7 @@ use zbus::Connection;
 use zbus::connection::Builder;
 
 use crate::kwin::Kwin;
+use crate::notify::Alerts;
 use crate::sys;
 
 /// Owned by the one voicy that runs.
@@ -34,10 +35,10 @@ struct Launcher;
 #[zbus::interface(name = "com.tomsquest.voicy.Launcher")]
 impl Launcher {
     #[expect(clippy::unused_self, reason = "zbus calls it on the served object")]
-    fn launch(&self, desktop_id: &str) {
-        if let Err(message) = launch(desktop_id) {
-            eprintln!("launching {desktop_id}: {message}");
-        }
+    fn launch(&self, desktop_id: String, #[zbus(connection)] bus: &Connection) {
+        let alerts = Alerts::new(bus.clone());
+        // Away from the thread that reads the bus.
+        std::thread::spawn(move || launch(&desktop_id, &alerts));
     }
 }
 
@@ -160,10 +161,20 @@ if (windows.length === 0) {{
 
 /// Has Plasma start the app, as its launcher does: in a systemd scope of its
 /// own, so that it outlives voicy, with what the desktop file asks for.
-fn launch(desktop_id: &str) -> Result<(), String> {
+fn launch(desktop_id: &str, alerts: &Alerts) {
+    let what = format!("launch {desktop_id}");
     // kstart never exits when it finds no such app.
-    desktop_file(desktop_id).ok_or("no desktop file")?;
-    sys::spawn_quiet(Command::new("kstart").args(["--application", desktop_id]))
+    let launched = if desktop_file(desktop_id).is_none() {
+        Err(format!("no desktop file {desktop_id}.desktop"))
+    } else {
+        sys::spawn_quiet(
+            Command::new("kstart").args(["--application", desktop_id]),
+            alerts.on_failure(what.clone()),
+        )
+    };
+    if let Err(message) = launched {
+        alerts.failed(&what, &message);
+    }
 }
 
 /// The app's desktop file, read: [`entry_key`] finds its keys.
@@ -204,8 +215,12 @@ pub fn entry_key(text: &str, key: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::future::poll_fn;
     use std::io::{BufRead as _, BufReader};
+    use std::pin::Pin;
     use std::process::{Child, Stdio};
+
+    use zbus::export::futures_core::Stream as _;
 
     use super::*;
 
@@ -252,6 +267,44 @@ mod tests {
         assert!(refused.starts_with("already running"), "{refused}");
         zbus::block_on(first.close()).unwrap();
         assert!(bus.connect().is_ok());
+    }
+
+    #[test]
+    fn an_app_without_a_desktop_file_is_notified() {
+        let bus = PrivateBus::start();
+        let desktop = zbus::block_on(async {
+            Builder::address(bus.address.as_str())?
+                .name("org.freedesktop.Notifications")?
+                .build()
+                .await
+        })
+        .unwrap();
+        let mut received = zbus::MessageStream::from(&desktop);
+        let _voicy = bus.connect().unwrap();
+        // As the KWin script does.
+        zbus::block_on(desktop.call_method(
+            Some(NAME),
+            OBJECT,
+            Some(INTERFACE),
+            "Launch",
+            &"voicy-test-no-such-app",
+        ))
+        .unwrap();
+        let (tx, notify) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut next = || zbus::block_on(poll_fn(|cx| Pin::new(&mut received).poll_next(cx)));
+            while let Some(Ok(message)) = next() {
+                if message.header().member().is_some_and(|m| m == "Notify") {
+                    let _ = tx.send(message);
+                }
+            }
+        });
+        let notify = notify.recv_timeout(Duration::from_secs(5)).unwrap();
+        let body = notify.body();
+        let fields: zbus::zvariant::Structure = body.deserialize().unwrap();
+        let text = |i: usize| fields.fields()[i].downcast_ref::<&str>().unwrap();
+        assert_eq!(text(3), "Failed to launch voicy-test-no-such-app");
+        assert_eq!(text(4), "no desktop file voicy-test-no-such-app.desktop");
     }
 
     #[test]

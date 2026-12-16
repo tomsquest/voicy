@@ -15,6 +15,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use ksni::blocking::TrayMethods as _;
 use ksni::menu::{MenuItem, StandardItem};
 
+use crate::notify::Alerts;
 use crate::stopped::Stopped;
 use crate::sys;
 
@@ -69,6 +70,7 @@ pub struct Tray {
     requests: Requests,
     config: PathBuf,
     icons: Icons,
+    alerts: Alerts,
 }
 
 /// Where the tray host finds the icons, and their names.
@@ -112,12 +114,13 @@ fn fnv1a(text: &str) -> u32 {
 }
 
 /// Shows the tray icon, or says why it can't.
-pub fn spawn(requests: Requests, config: PathBuf) -> Result<Handle, String> {
+pub fn spawn(requests: Requests, config: PathBuf, alerts: Alerts) -> Result<Handle, String> {
     Tray {
         listening: false,
         requests,
         config,
         icons: write_icons()?,
+        alerts,
     }
     .spawn()
     .map_err(|e| format!("tray icon: {e}"))
@@ -138,8 +141,11 @@ impl Tray {
     }
 
     fn open_config(&self) {
-        if let Err(message) = sys::spawn_quiet(Command::new("xdg-open").arg(&self.config)) {
-            eprintln!("opening the config: {message}");
+        let what = "open the config";
+        let mut open = Command::new("xdg-open");
+        open.arg(&self.config);
+        if let Err(message) = sys::spawn_quiet(&mut open, self.alerts.on_failure(what.into())) {
+            self.alerts.failed(what, &message);
         }
     }
 }
