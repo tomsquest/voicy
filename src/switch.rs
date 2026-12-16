@@ -9,12 +9,15 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use zbus::Connection;
+use zbus::connection::Builder;
 
 use crate::kwin::Kwin;
 use crate::sys;
 
-const OBJECT: &str = "/org/voicy";
-const INTERFACE: &str = "org.voicy.Launcher";
+/// Owned by the one voicy that runs.
+const NAME: &str = "com.tomsquest.voicy";
+const OBJECT: &str = "/com/tomsquest/voicy";
+const INTERFACE: &str = "com.tomsquest.voicy.Launcher";
 
 pub struct Switcher {
     kwin: Kwin,
@@ -23,7 +26,7 @@ pub struct Switcher {
 /// What the KWin script calls back.
 struct Launcher;
 
-#[zbus::interface(name = "org.voicy.Launcher")]
+#[zbus::interface(name = "com.tomsquest.voicy.Launcher")]
 impl Launcher {
     #[expect(clippy::unused_self, reason = "zbus calls it on the served object")]
     fn launch(&self, desktop_id: &str) {
@@ -33,15 +36,29 @@ impl Launcher {
     }
 }
 
-/// Connects to the session bus, where the KWin script will call back.
+/// Connects to the session bus, where the KWin script will call back. Fails
+/// if another voicy runs: the connection holds [`NAME`] until it closes.
 pub fn session_bus() -> Result<Connection, String> {
+    connect(Builder::session())
+}
+
+fn connect(builder: zbus::Result<Builder<'_>>) -> Result<Connection, String> {
     zbus::block_on(async {
-        zbus::connection::Builder::session()?
+        builder?
             .serve_at(OBJECT, Launcher)?
+            .name(NAME)?
+            // zbus's defaults would take the name from the voicy that runs.
+            .allow_name_replacements(false)
+            .replace_existing_names(false)
             .build()
             .await
     })
-    .map_err(|e| format!("session D-Bus: {e}"))
+    .map_err(|e| match e {
+        zbus::Error::NameTaken => "already running. To stop it: Quit in its tray icon's menu, \
+                                   or `systemctl --user stop voicy` if it is the service"
+            .into(),
+        e => format!("session D-Bus: {e}"),
+    })
 }
 
 impl Switcher {
@@ -147,7 +164,55 @@ pub fn entry_key(text: &str, key: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{BufRead as _, BufReader};
+    use std::process::{Child, Stdio};
+
     use super::*;
+
+    /// A bus of the test's own, never the session's.
+    struct PrivateBus {
+        daemon: Child,
+        address: String,
+    }
+
+    impl PrivateBus {
+        fn start() -> Self {
+            let mut daemon = Command::new("dbus-daemon")
+                .args(["--session", "--nofork", "--print-address"])
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("dbus-daemon");
+            let mut address = String::new();
+            BufReader::new(daemon.stdout.take().unwrap())
+                .read_line(&mut address)
+                .unwrap();
+            Self {
+                daemon,
+                address: address.trim().into(),
+            }
+        }
+
+        fn connect(&self) -> Result<Connection, String> {
+            connect(Builder::address(self.address.as_str()))
+        }
+    }
+
+    impl Drop for PrivateBus {
+        fn drop(&mut self) {
+            let _ = self.daemon.kill();
+            let _ = self.daemon.wait();
+        }
+    }
+
+    #[test]
+    fn a_single_voicy_runs() {
+        let bus = PrivateBus::start();
+        let first = bus.connect().unwrap();
+        let refused = bus.connect().unwrap_err();
+        assert!(refused.starts_with("already running"), "{refused}");
+        zbus::block_on(first.close()).unwrap();
+        assert!(bus.connect().is_ok());
+    }
 
     #[test]
     fn keys_are_read_from_the_main_group() {
@@ -166,7 +231,7 @@ mod tests {
         assert!(js.contains(r#"w.desktopFileName === "a\"b""#));
         assert!(js.contains(r#"w.resourceClass === "github""#));
         assert!(js.contains(
-            r#"callDBus(":1.42", "/org/voicy", "org.voicy.Launcher", "Launch", "a\"b")"#
+            r#"callDBus(":1.42", "/com/tomsquest/voicy", "com.tomsquest.voicy.Launcher", "Launch", "a\"b")"#
         ));
         assert!(js.contains("const switching = true;"));
         // Raising only: kde-open starts the browser if needed, not KWin.

@@ -62,6 +62,10 @@ cargo run --release              # microphone and tray icon; Ctrl+C quits
 cargo run --release -- --help
 ```
 
+Only one voicy runs at a time, the service included: stop it first
+(`systemctl --user stop voicy`, or Quit in the tray), or the new one exits with
+an error. A refused service keeps trying, and takes over once the other quits.
+
 ## Config
 
 `~/.config/voicy/config.toml`, written on first run from
@@ -101,6 +105,7 @@ it holds other speech.
 
 Needs [rustup](https://rustup.rs), which installs the Rust version set in
 `rust-toolchain.toml`, the ALSA headers (`libasound2-dev`),
+`dbus-daemon` (a test starts a private bus),
 [just](https://github.com/casey/just) and
 [lefthook](https://github.com/evilmartians/lefthook) (`lefthook install`
 once: formats, lints and tests before each commit; the first one downloads

@@ -128,6 +128,7 @@ pub fn run(&Options { remove, yes }: &Options) -> Result<(), String> {
     systemctl(&["restart", SERVICE])?;
     println!(
         "voicy is running: look for its icon in the tray.\n\
+         If another voicy was already running, quit it: this one then takes over.\n\
          Logs: journalctl --user -u voicy -f\n\
          Undo: voicy setup --remove"
     );

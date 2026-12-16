@@ -5,7 +5,6 @@ Open ideas, not a plan. Delete an item once done or dropped.
 ## TODO
 
 - [ ] Keep Voicy shut when it was shut previously, like sound (muted --> muted at next boot)
-- [ ] Single instance mode: when running `voicy` again, what we should do?
 - [ ] Bundle the Vosk model (vendoring) to not lose it? Can it be inlined in the binary? Or as a github release, a file in the repository?
 
 ## Speed

@@ -148,6 +148,8 @@ impl Stats {
 /// Listens until Quit, Ctrl+C or SIGTERM. SIGHUP reads the config again.
 /// Without the tray, voicy exits when listening ends on its own.
 fn run(config: &Path) -> Result<(), String> {
+    // First: another voicy may be running, and this one must then do nothing.
+    let bus = switch::session_bus()?;
     let requests = tray::Requests::default();
     // SIGTERM, systemd's stop, quits as Quit does: the session ends cleanly,
     // and the recordings it holds are written.
@@ -176,7 +178,6 @@ fn run(config: &Path) -> Result<(), String> {
             tray.update(|tray| tray.listening = listening);
         }
     };
-    let bus = switch::session_bus()?;
 
     // What Listen and Stop asked for last. A session that ends on its own (a
     // wrong config) leaves it, so that Reload starts it again.
