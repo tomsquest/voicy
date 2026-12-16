@@ -18,7 +18,7 @@ pub enum Look {
     /// Maybe the start of one.
     #[default]
     Maybe,
-    /// Words without the prefix.
+    /// Words no command starts with.
     Other,
 }
 

@@ -65,14 +65,21 @@ cargo run --release -- --help
 ## Config
 
 `~/.config/voicy/config.toml`, written on first run from
-[src/config.toml](src/config.toml), which documents it: the prefix, the
+[src/config.toml](src/config.toml), which documents it: the
 confidence threshold, how voicy listens (which microphone, its buffer, silences,
-filter), the notification, and each command, with the names it
-answers to and the app it switches to, or the URL it opens. Names must be words of the model's vocabulary: voicy warns
-about the others, which it can't hear.
+filter), the notification, and each command: the phrases you say for it, and
+the app it switches to, or the URL it opens.
 
-`voicy config` opens it in `$VISUAL` or `$EDITOR`, then checks it: a
-mistake, or a name the model doesn't know, and it offers to edit it again.
+```toml
+[[command]]
+say = ["go github", "ouvre github"]
+open = "https://github.com"
+```
+
+voicy warns about phrases it can't hear: the model doesn't know their words.
+
+`voicy config` opens the config in `$VISUAL` or `$EDITOR`, then checks it: a
+mistake, or a word the model doesn't know, and it offers to edit it again.
 Then it has voicy's service read it again, as `systemctl --user reload
 voicy` does (SIGHUP; a voicy run from a terminal quits on SIGHUP, as usual).
 

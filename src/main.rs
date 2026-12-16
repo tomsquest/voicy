@@ -36,7 +36,7 @@ usage: voicy
        voicy --version
 
 Listens to the microphone, and switches to the app each command asks for, on
-KDE Plasma 6: say the prefix, then a name, e.g. \"go firefox\". The commands are
+KDE Plasma 6, e.g. \"go firefox\". The commands, and what to say for each, are
 in ~/.config/voicy/config.toml, written on first run.
 
 voicy            listen, with a tray icon to stop, listen again, or quit
@@ -417,7 +417,7 @@ impl Respond<'_> {
             .max(config.listen.while_speaking_confidence);
         match decision.sure(min_confidence) {
             Some(command) => Look::Command(command),
-            None if decision.heard.is_empty() || config.has_prefix(&decision.heard) => Look::Maybe,
+            None if decision.may_start => Look::Maybe,
             None => Look::Other,
         }
     }
@@ -432,7 +432,7 @@ impl Respond<'_> {
         let command = &config.commands[i];
         if decision.confidence < config.min_confidence {
             self.notify(steps, |notifier| notifier.unsure(i));
-            return Outcome::Unsure(command.name());
+            return Outcome::Unsure(command.first_phrase());
         }
         self.notify(steps, |notifier| notifier.done(i));
         let done = match (&self.switcher, &command.action) {
@@ -458,7 +458,7 @@ impl Respond<'_> {
 /// What voicy did with what it heard.
 enum Outcome<'a> {
     Nothing,
-    /// A command's name, heard too unsure.
+    /// A command's first phrase, heard too unsure.
     Unsure(&'a str),
     /// A command, and whether its action worked.
     Action(&'a config::Command, Result<(), String>),
@@ -481,7 +481,7 @@ impl std::fmt::Display for Outcome<'_> {
             Self::Nothing => write!(f, "no action"),
             Self::Unsure(name) => write!(f, "{name}?  ignored: low confidence"),
             Self::Action(command, _) => {
-                write!(f, "ACTION {} ({})", command.name(), command.action)
+                write!(f, "ACTION {} ({})", command.first_phrase(), command.action)
             }
         }
     }
@@ -610,11 +610,11 @@ mod tests {
     }
 
     const RECORDINGS: [(&str, &str); 6] = [
-        ("go-code", "-> ACTION code"),
-        ("go-claude", "-> ACTION claude"),
-        ("go-firefox", "-> ACTION firefox"),
-        ("go-terminal", "-> ACTION terminal"),
-        // A name alone, and a word heard as "j": no prefix, no action.
+        ("go-code", "-> ACTION go code"),
+        ("go-claude", "-> ACTION go claude"),
+        ("go-firefox", "-> ACTION go firefox"),
+        ("go-terminal", "-> ACTION go terminal"),
+        // A name alone, and a word heard as "j": no whole phrase, no action.
         ("code-alone", "-> no action"),
         ("zizi", "-> no action"),
     ];
@@ -691,7 +691,7 @@ mod tests {
         let line = frames
             .find_map(|frame| ears.hear(frame, Duration::ZERO))
             .unwrap();
-        assert!(line.contains("-> ACTION terminal "), "{line}");
+        assert!(line.contains("-> ACTION go terminal "), "{line}");
         assert!(frames.len() > 0, "before the end");
         // Straight to the speech, then its trailing silence: the segment ends.
         let start = speech.iter().position(loud).unwrap();
@@ -716,8 +716,8 @@ mod tests {
             let frames = first[..first_end + 2].iter().chain(from_speech(&second));
             let lines = hear_all(&mut ears, frames);
             assert_eq!(lines.len(), 2, "{lines:?}");
-            assert!(lines[0].contains("-> ACTION terminal "), "{lines:?}");
-            assert!(lines[1].contains("-> ACTION claude "), "{lines:?}");
+            assert!(lines[0].contains("-> ACTION go terminal "), "{lines:?}");
+            assert!(lines[1].contains("-> ACTION go claude "), "{lines:?}");
         }
     }
 
@@ -738,7 +738,7 @@ mod tests {
         let lines = hear_all(&mut ears, &frames);
         assert_eq!(ears.stats.segments, 2, "{lines:?}");
         assert_eq!(lines.len(), 2, "{lines:?}");
-        assert!(lines[0].contains("-> ACTION firefox "), "{lines:?}");
+        assert!(lines[0].contains("-> ACTION go firefox "), "{lines:?}");
         assert!(lines[1].contains("follows other speech"), "{lines:?}");
     }
 

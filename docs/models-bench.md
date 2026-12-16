@@ -158,7 +158,7 @@ A name far from the others' sounds matters more than its length: "code" and
 - `pw-record` takes about half a second to open the microphone: a prompted
   recording must say "speak" only after it started, or the first word is
   cut. Check the takes: silence at both ends.
-- A free-text matcher must require the prefix, or every "claude" said in
+- A free-text matcher must require the whole phrase, "go" included, or every "claude" said in
   conversation fires.
 - Homebrew's llama.cpp 1.1.1 can't load Cohere 2.0 (`cohere_asr_v2`); its
   source after 4 December 2026 can. sherpa-onnx 2.0.4 loads the Nano export
@@ -185,7 +185,7 @@ The harness took a few hours; rewrite it along these lines.
    - whisper-server: `bofenghuang/whisper-large-v3-french-distil-dec16`,
      `ggml-model-q5_0.bin`, `-l fr`.
 3. **Label** by ear only the segments some engine took for a command or
-   heard start with the prefix, plus a random tenth of the others, without
+   heard start with a phrase's first word, plus a random tenth of the others, without
    showing the transcripts.
 4. **Score** per engine: missed, wrong and false, latency p50 and p95, RAM;
    sweep the matching threshold or `min_confidence`.

@@ -27,6 +27,8 @@ pub struct Decision {
     pub confidence: f64,
     /// Whether what was heard is the start of another command's phrase.
     pub unfinished: bool,
+    /// Nothing yet, or the first word of a phrase: a command may follow.
+    pub may_start: bool,
 }
 
 impl Decision {
@@ -232,6 +234,11 @@ fn decision(json: &str, phrases: &[(String, usize)]) -> Decision {
     let unfinished = phrases
         .iter()
         .any(|(phrase, other)| Some(*other) != command && starts_with_words(phrase, &heard));
+    let first = heard.split(' ').next().unwrap_or_default();
+    let may_start = heard.is_empty()
+        || phrases
+            .iter()
+            .any(|(phrase, _)| starts_with_words(phrase, first));
     let confidence = result["result"]
         .as_array()
         .into_iter()
@@ -243,6 +250,7 @@ fn decision(json: &str, phrases: &[(String, usize)]) -> Decision {
         heard,
         confidence,
         unfinished,
+        may_start,
     }
 }
 
@@ -331,6 +339,20 @@ mod tests {
         assert!(!unfinished("go code review"));
         assert!(!unfinished("go claude"), "the same command");
         assert!(!unfinished("go intellij"));
+    }
+
+    #[test]
+    fn a_command_may_start_with_any_phrases_first_word() {
+        let mut phrases = phrases();
+        phrases.push(("ouvre github".into(), 2));
+        phrases.push(("zou".into(), 3));
+        let may_start = |heard| decision(&format!(r#"{{"text": "{heard}"}}"#), &phrases).may_start;
+        for heard in ["", "go", "go [unk]", "ouvre [unk]", "zou"] {
+            assert!(may_start(heard), "{heard:?}");
+        }
+        for heard in ["gone", "claude", "[unk] go"] {
+            assert!(!may_start(heard), "{heard:?}");
+        }
     }
 
     #[test]

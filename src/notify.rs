@@ -147,7 +147,7 @@ fn shown(command: &Command, browser: Option<&str>) -> (String, String) {
     match &command.action {
         Action::Switch { app, .. } => {
             let entry = desktop_entry(app).unwrap_or_default();
-            let name = entry_key(&entry, "Name").unwrap_or_else(|| command.name().into());
+            let name = entry_key(&entry, "Name").unwrap_or_else(|| app.clone());
             (
                 icon(&entry, "application-x-executable"),
                 format!("Switch to {name}"),
@@ -230,12 +230,12 @@ mod tests {
             app: "voicy-test-no-such-app".into(),
             class: None,
         };
-        // No desktop file: the command's name, and a generic icon.
+        // No desktop file: its id, and a generic icon.
         assert_eq!(
             shown(&command(switch), None),
             (
                 "application-x-executable".into(),
-                "Switch to git hub".into()
+                "Switch to voicy-test-no-such-app".into()
             )
         );
     }

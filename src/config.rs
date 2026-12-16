@@ -14,7 +14,8 @@ const DEFAULT: &str = include_str!("config.toml");
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    pub prefix: String,
+    #[serde(default, rename = "prefix", deserialize_with = "no_prefix")]
+    _prefix: (),
     pub min_confidence: f64,
     #[serde(default)]
     pub listen: Listen,
@@ -109,6 +110,14 @@ pub struct Debug {
     pub record_dir: Option<PathBuf>,
 }
 
+/// Older configs have a prefix, said before every name: says what replaces it.
+fn no_prefix<'de, D: serde::Deserializer<'de>>(_: D) -> Result<(), D::Error> {
+    Err(serde::de::Error::custom(
+        "prefix no longer exists: remove it, and write each command's whole \
+         phrases, e.g. say = [\"go claude\"]",
+    ))
+}
+
 /// A directory, `~/` expanded; `None` when empty.
 fn dir<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<PathBuf>, D::Error> {
     let Some(text) = name(deserializer)? else {
@@ -149,7 +158,7 @@ pub enum NotificationKind {
 #[derive(Debug, Deserialize)]
 #[serde(try_from = "RawCommand")]
 pub struct Command {
-    /// The names it answers to, each said after the prefix.
+    /// The phrases it answers to.
     pub say: Vec<String>,
     pub action: Action,
 }
@@ -245,9 +254,6 @@ impl Config {
 
     fn parse(text: &str) -> Result<Self, String> {
         let config: Self = toml::from_str(text).map_err(|e| e.to_string())?;
-        if config.prefix.trim().is_empty() {
-            return Err("prefix is empty".into());
-        }
         if config.commands.is_empty() {
             return Err("no [[command]]".into());
         }
@@ -290,7 +296,7 @@ impl Config {
             }
         }
         for command in &config.commands {
-            if command.say.iter().all(|name| name.trim().is_empty()) {
+            if command.say.iter().all(|phrase| phrase.trim().is_empty()) {
                 return Err(format!(
                     "the command to {} has nothing to say",
                     command.action
@@ -302,7 +308,6 @@ impl Config {
 
     /// Every phrase voicy listens for, lower case, and the index of its command.
     pub fn phrases(&self) -> Vec<(String, usize)> {
-        let prefix = &words(&self.prefix);
         self.commands
             .iter()
             .enumerate()
@@ -310,23 +315,22 @@ impl Config {
                 command
                     .say
                     .iter()
-                    .filter(|name| !name.trim().is_empty())
-                    .map(move |name| (format!("{prefix} {}", words(name)), i))
+                    .map(|phrase| words(phrase))
+                    .filter(|phrase| !phrase.is_empty())
+                    .map(move |phrase| (phrase, i))
             })
             .collect()
-    }
-
-    /// Whether `heard` starts with the prefix: a command was asked for.
-    pub fn has_prefix(&self, heard: &str) -> bool {
-        let (heard, prefix) = (words(heard), words(&self.prefix));
-        starts_with_words(&heard, &prefix)
     }
 }
 
 impl Command {
-    /// How the command is shown: its first name.
-    pub fn name(&self) -> &str {
-        self.say.first().map_or("?", String::as_str)
+    /// How the command is shown in the log.
+    pub fn first_phrase(&self) -> &str {
+        self.say
+            .iter()
+            .map(|phrase| phrase.trim())
+            .find(|phrase| !phrase.is_empty())
+            .unwrap_or("?")
     }
 }
 
@@ -361,7 +365,6 @@ mod tests {
     #[test]
     fn the_default_config_parses() {
         let config = Config::parse(DEFAULT).unwrap();
-        assert_eq!(config.prefix, "go");
         let phrases = config.phrases();
         assert!(phrases.contains(&("go code".into(), 4)));
         assert!(phrases.contains(&("go intel li j".into(), 4)));
@@ -374,12 +377,12 @@ mod tests {
         );
         assert!(phrases.contains(&("go g tchat".into(), 6)));
         assert!(phrases.contains(&("go g chatte".into(), 6)));
+        assert!(phrases.contains(&("go github".into(), 5)));
+        assert!(phrases.contains(&("ouvre github".into(), 5)));
         assert_eq!(
             config.commands[5].action,
             Action::Open("https://github.com".into())
         );
-        assert!(config.has_prefix("go [unk]") && config.has_prefix("Go"));
-        assert!(!config.has_prefix("gone") && !config.has_prefix(""));
         assert_eq!(config.listen.end_silence, Duration::from_millis(300));
         assert_eq!(config.listen.microphone, None);
         assert!(config.notification.enabled);
@@ -390,7 +393,7 @@ mod tests {
     fn the_record_dir_expands_home() {
         let dir = |line: &str| {
             Config::parse(&format!(
-                "prefix = \"go\"\nmin_confidence = 0.5\n[debug]\n{line}\n\
+                "min_confidence = 0.5\n[debug]\n{line}\n\
                  [[command]]\nsay = [\"a\"]\nswitch = \"a\"\n"
             ))
             .map(|config| config.debug.record_dir)
@@ -406,7 +409,7 @@ mod tests {
     #[test]
     fn settings_are_optional() {
         let config = Config::parse(
-            "prefix = \"go\"\nmin_confidence = 0.5\n\
+            "min_confidence = 0.5\n\
              [listen]\nend_silence_ms = 250\nmicrophone = \" alsa_input.pci \"\n\
              [notification]\ntype = \"freedesktop\"\n\
              [[command]]\nsay = [\"a\"]\nswitch = \"a\"\n",
@@ -422,11 +425,12 @@ mod tests {
     #[test]
     fn phrases_are_lower_case_with_single_spaces() {
         let config = Config::parse(
-            "prefix = \"Go \"\nmin_confidence = 0.5\n\
-             [[command]]\nsay = [\"Visual  Code\", \" \"]\nswitch = \"code\"\nclass = \"Code\"\n",
+            "min_confidence = 0.5\n\
+             [[command]]\nsay = [\" \", \"Go  Visual Code \"]\nswitch = \"code\"\nclass = \"Code\"\n",
         )
         .unwrap();
         assert_eq!(config.phrases(), [("go visual code".to_string(), 0)]);
+        assert_eq!(config.commands[0].first_phrase(), "Go  Visual Code");
         assert_eq!(
             config.commands[0].action,
             Action::Switch {
@@ -438,8 +442,19 @@ mod tests {
 
     fn command(lines: &str) -> Result<Config, String> {
         Config::parse(&format!(
-            "prefix = \"go\"\nmin_confidence = 0.6\n[[command]]\nsay = [\"a\"]\n{lines}"
+            "min_confidence = 0.6\n[[command]]\nsay = [\"a\"]\n{lines}"
         ))
+    }
+
+    #[test]
+    fn a_prefix_is_refused_with_what_to_do() {
+        let message = Config::parse(
+            "prefix = \"go\"\nmin_confidence = 0.6\n\
+             [[command]]\nsay = [\"a\"]\nswitch = \"a\"\n",
+        )
+        .unwrap_err();
+        assert!(message.contains("line 1"), "{message}");
+        assert!(message.contains("whole phrases"), "{message}");
     }
 
     #[test]
@@ -472,7 +487,7 @@ mod tests {
             let message = command(lines).unwrap_err();
             assert!(message.contains(error), "{lines}: {message}");
             // On the command's line, as TOML's own errors.
-            assert!(message.contains("line 3"), "{lines}: {message}");
+            assert!(message.contains("line 2"), "{lines}: {message}");
         }
     }
 
@@ -480,26 +495,19 @@ mod tests {
     fn bad_configs_are_refused() {
         let command = "[[command]]\nsay = [\"a\"]\nswitch = \"a\"\n";
         let bad = [
-            format!("prefix = \"\"\nmin_confidence = 0.6\n{command}"),
-            "prefix = \"go\"\nmin_confidence = 0.6\n".to_string(),
-            format!("prefix = \"go\"\nmin_confidence = 0.6\n{command}{command}"),
-            format!("prefix = \"go\"\nmin_confidence = 0.6\ntypo = 1\n{command}"),
-            format!("prefix = \"go\"\n{command}"),
-            format!("prefix = \"go\"\nmin_confidence = 0.6\n[listen]\nbuffer_ms = 0\n{command}"),
-            format!("prefix = \"go\"\nmin_confidence = 0.6\n[listen]\ngain = 0\n{command}"),
-            format!("prefix = \"go\"\nmin_confidence = 1.5\n{command}"),
+            "min_confidence = 0.6\n".to_string(),
+            format!("min_confidence = 0.6\n{command}{command}"),
+            format!("min_confidence = 0.6\ntypo = 1\n{command}"),
+            command.to_string(),
+            format!("min_confidence = 0.6\n[listen]\nbuffer_ms = 0\n{command}"),
+            format!("min_confidence = 0.6\n[listen]\ngain = 0\n{command}"),
+            format!("min_confidence = 1.5\n{command}"),
             format!(
-                "prefix = \"go\"\nmin_confidence = 0.6\n[listen]\nmin_speech_ms = 900\nmax_speech_ms = 800\n{command}"
+                "min_confidence = 0.6\n[listen]\nmin_speech_ms = 900\nmax_speech_ms = 800\n{command}"
             ),
-            format!(
-                "prefix = \"go\"\nmin_confidence = 0.6\n[notification]\nduration_ms = 0\n{command}"
-            ),
-            format!(
-                "prefix = \"go\"\nmin_confidence = 0.6\n[notification]\ntype = \"x\"\n{command}"
-            ),
-            format!(
-                "prefix = \"go\"\nmin_confidence = 0.6\n[debug]\nrecord_dir = \"x\"\n{command}"
-            ),
+            format!("min_confidence = 0.6\n[notification]\nduration_ms = 0\n{command}"),
+            format!("min_confidence = 0.6\n[notification]\ntype = \"x\"\n{command}"),
+            format!("min_confidence = 0.6\n[debug]\nrecord_dir = \"x\"\n{command}"),
         ];
         for text in bad {
             assert!(Config::parse(&text).is_err(), "{text}");

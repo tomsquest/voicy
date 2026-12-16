@@ -1,6 +1,6 @@
 # voicy's config: every option is described here, with its default.
 #
-# voicy listens all the time. Say the prefix, then a command's name, e.g.
+# voicy listens all the time. Say one of a command's phrases, e.g.
 # "go firefox", and it switches to that app, or opens a web page.
 #
 # Edit it with `voicy config`, which checks it and has voicy read it again.
@@ -12,11 +12,6 @@
 # step took after you stopped speaking, e.g.
 #   mic 43 + silence 48 + decode 7 + notify 0 + switch 4 = 102 ms
 # so that you can tune [listen] and see the difference.
-
-# Said before every name. Names alone fire on everyday speech; a prefix
-# makes a command something you say on purpose. Words of the French model's
-# vocabulary only, like the names below.
-prefix = "go"
 
 # Vosk's confidence in each word it heard, from 0 to 1. A command heard with
 # a word below this is ignored, and the notification asks "Switch to ...?"
@@ -52,8 +47,8 @@ buffer_ms = 16
 gain = 2.0
 # voicy decodes while you speak. With true, it obeys as soon as it hears the
 # same command twice, 32 ms apart, often before you finish its last word. The
-# fastest, for a few percent more of one core while you speak. A name that
-# starts like a longer word you say after the prefix may fire too soon. false:
+# fastest, for a few percent more of one core while you speak. A phrase that
+# starts like something longer you say may fire too soon. false:
 # voicy waits for early_silence_ms.
 while_speaking = true
 # The confidence that takes, from 0 to 1, when it is more than min_confidence:
@@ -86,7 +81,7 @@ min_gap_ms = 500
 # What voicy shows on a command: the action, e.g. "Switch to Firefox", with
 # the app's icon, or "Open github.com", with the browser's. On a command
 # heard too unsure (min_confidence), it asks instead: "Switch to Claude?".
-# The prefix without a name it knows shows nothing.
+# Anything else it hears shows nothing.
 [notification]
 # true or false.
 enabled = true
@@ -118,11 +113,13 @@ duration_ms = 1000
 record_dir = ""
 
 # The commands, as many as you like, each in a [[command]] block:
-# - say: the names it answers to, said after the prefix: "go claude". Words of
-#   the French model's vocabulary only: voicy warns, when it starts listening,
-#   about a name it can't hear. A name may be several words, to spell one the
-#   model doesn't know (see IntelliJ, below). A name in two commands is an
-#   error.
+# - say: the phrases it answers to, whole: "go claude", "ouvre github". You
+#   choose the words, but a phrase you also say in conversation fires there
+#   too: "go claude" is safer than "claude". Words of the French model's
+#   vocabulary only: voicy warns, when it starts listening, about a phrase it
+#   can't hear. Spell a word the model doesn't know, or one you made up, with
+#   words that sound like it (see IntelliJ, below). A phrase in two commands
+#   is an error.
 # - switch, or open: what the command does, one of the two.
 # - switch: the app, by its desktop file id, the name of its .desktop file
 #   without ".desktop" (found in the applications folder of the XDG data
@@ -139,31 +136,31 @@ record_dir = ""
 #   running, it starts one.
 
 [[command]]
-say = ["claude"]
+say = ["go claude"]
 switch = "com.anthropic.Claude"
 
 [[command]]
-say = ["copilote"]
+say = ["go copilote"]
 switch = "GitHub Copilot"
 
 [[command]]
-say = ["firefox"]
+say = ["go firefox"]
 switch = "firefox"
 
 [[command]]
-say = ["terminal"]
+say = ["go terminal"]
 switch = "com.mitchellh.ghostty"
 
 [[command]]
 # "intellij" isn't in the model's vocabulary: spelled with words that are.
-say = ["code", "intel li j", "intel i j"]
+say = ["go code", "go intel li j", "go intel i j"]
 switch = "jetbrains-idea"
 
 [[command]]
-say = ["github"]
+say = ["go github", "ouvre github"]
 open = "https://github.com"
 
 [[command]]
 # "gchat" isn't in the model's vocabulary either.
-say = ["g tchat", "tchat", "g chatte", "chatte"]
+say = ["go g tchat", "go tchat", "go g chatte", "go chatte"]
 open = "https://chat.google.com"
