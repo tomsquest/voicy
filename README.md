@@ -46,10 +46,10 @@ done: `go firefox: done | switch 4 = 4 ms`.
 Live, it uses 2 to 3% of one core while people talk around it, and 140 MB of RAM.
 
 **Tray icon**: a microphone cut out of a disc; a ring, barred in red, when
-voicy isn't listening. Left click starts or stops listening; the menu has
-Listen/Stop, Open config and Quit. Stopping frees the microphone and the model:
-about 20 MB remain. Each start reads the config again. Left stopped, voicy
-starts stopped the next time (`~/.local/state/voicy/stopped`), as a muted sound
+voicy isn't listening. Left click pauses or resumes listening; the menu has
+Pause/Resume, Open config and Quit. A pause frees the microphone and the model:
+about 20 MB remain. Each resume reads the config again. Left paused, voicy
+starts paused the next time (`~/.local/state/voicy/stopped`), as a muted sound
 stays muted.
 
 ## Install
@@ -59,9 +59,18 @@ Download `voicy-x86_64-linux` from the
 
 ```bash
 chmod +x voicy-x86_64-linux
-./voicy-x86_64-linux setup     # copies it to ~/.local/bin/voicy, runs it with each desktop session
-voicy setup --remove           # undo
-journalctl --user -u voicy -f  # logs
+./voicy-x86_64-linux install  # copies it to ~/.local/bin/voicy, runs it with each desktop session
+```
+
+To update, do the same with the new binary. Then:
+
+```bash
+voicy                         # help: all the commands
+voicy status                  # does it run?
+voicy logs                    # follow its log
+voicy stop                    # or start, restart: the service
+voicy command list            # what you can say
+voicy uninstall               # undo
 ```
 
 Needs KDE Plasma 6 on Linux x86_64 (glibc 2.35 or later).
@@ -78,12 +87,12 @@ in case Vosk's site goes away; voicy doesn't download from it.
 ## Run
 
 ```bash
-cargo run --release              # microphone and tray icon; Ctrl+C quits
-cargo run --release -- --help
+cargo run --release -- run    # microphone and tray icon; Ctrl+C quits
+cargo run --release -- help
 ```
 
 Only one voicy runs at a time, the service included: stop it first
-(`systemctl --user stop voicy`, or Quit in the tray), or the new one exits with
+(`voicy stop`, or Quit in the tray), or the new one exits with
 an error. A refused service keeps trying, and takes over once the other quits.
 
 ## Config
@@ -139,19 +148,22 @@ knows, tries these spellings on the recordings, and offers those it would have
 obeyed. Its service is stopped while you speak, then started again; the
 recordings aren't kept.
 
-`voicy config` opens the config in `$VISUAL` or `$EDITOR`, then checks it: a
+`voicy config edit` opens the config in `$VISUAL` or `$EDITOR`, then checks it: a
 mistake, or a word the model doesn't know, and it offers to edit it again.
-Then it has voicy's service read it again, as `systemctl --user reload
-voicy` does (SIGHUP; a voicy run from a terminal quits on SIGHUP, as usual).
+Then it has voicy's service read it again (SIGHUP; a voicy run from a terminal
+quits on SIGHUP, as usual).
+
+`voicy config path` prints the config's path, `voicy config show` its content,
+and `voicy config check` checks it without opening it.
 
 ## Tune voicy to your voice and microphone
 
 On a new machine, or when voicy misses commands or fires by mistake:
 
 ```bash
-systemctl --user stop voicy
+voicy stop
 voicy tune
-systemctl --user start voicy
+voicy start
 ```
 
 It has you say each phrase three times, then talk for two minutes. It then

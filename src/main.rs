@@ -3,6 +3,7 @@
 mod actions;
 mod add;
 mod audio;
+mod cli;
 mod config;
 mod eager;
 mod edit;
@@ -11,11 +12,11 @@ mod keyboard;
 mod kwin;
 mod notify;
 mod open;
+mod paused;
 mod record;
 mod replay;
 mod segmenter;
-mod setup;
-mod stopped;
+mod service;
 mod switch;
 mod sys;
 mod tray;
@@ -23,60 +24,22 @@ mod tune;
 mod vosk;
 
 use std::io::IsTerminal as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use actions::Actor;
+use cli::Mode;
 use config::Config;
 use eager::{Eager, Look};
 use notify::{Alerts, Notifier};
+use paused::Paused;
 use record::Recorder;
 use segmenter::{Frame, Moment, Segment, Segmenter};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
-use stopped::Stopped;
 use tray::Request;
 use zbus::Connection;
-
-const USAGE: &str = "\
-usage: voicy
-       voicy config
-       voicy command add [phrase]
-       voicy tune [folder]
-       voicy replay <folder>
-       voicy setup [--remove] [--yes]
-       voicy --version
-
-Listens to the microphone, and does what each command asks for, on KDE Plasma 6:
-\"go firefox\" switches to Firefox. A command may also open a web page, run a
-shell command, or press keys. The commands, and what to say for each, are in
-~/.config/voicy/config.jsonc, written on first run.
-
-voicy            listen, with a tray icon to stop, listen again, or quit
-config           edit the config in $VISUAL or $EDITOR, then check it
-command add      ask for a new command, find words the model knows for its
-                 phrase, and write it into the config
-tune             record you saying each phrase, then talking, and suggest the
-                 settings that hear you best; on a folder of recordings, only
-                 suggest
-replay           play a folder of recordings to voicy, with no action, and
-                 count its mistakes
-setup            copy voicy to ~/.local/bin, and run it with each desktop
-                 session (systemd user service); --remove undoes it";
-
-/// What the command line asks for.
-#[derive(Debug, PartialEq)]
-enum Mode {
-    Help,
-    Version,
-    Setup(setup::Options),
-    Config,
-    Add(Option<String>),
-    Tune(Option<PathBuf>),
-    Replay(PathBuf),
-    Listen,
-}
 
 /// Why this segment is dropped, if it is: only isolated, short utterances are
 /// kept, commands, not conversation.
@@ -96,58 +59,52 @@ fn rejection(listen: &config::Listen, segment: &Segment) -> Option<String> {
     ))
 }
 
-fn parse_args(args: impl Iterator<Item = String>) -> Result<Mode, String> {
-    let args: Vec<String> = args.collect();
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    if args.iter().any(|&arg| arg == "-h" || arg == "--help") {
-        return Ok(Mode::Help);
-    }
-    match args.as_slice() {
-        [] => Ok(Mode::Listen),
-        ["-V" | "--version"] => Ok(Mode::Version),
-        ["config"] => Ok(Mode::Config),
-        ["command", "add", phrase @ ..] if phrase.iter().all(|word| !word.starts_with('-')) => {
-            let phrase = (!phrase.is_empty()).then(|| phrase.join(" "));
-            Ok(Mode::Add(phrase))
-        }
-        ["tune"] => Ok(Mode::Tune(None)),
-        ["tune", dir] if !dir.starts_with('-') => Ok(Mode::Tune(Some(dir.into()))),
-        ["replay", dir] if !dir.starts_with('-') => Ok(Mode::Replay(dir.into())),
-        ["setup", options @ ..] => {
-            setup::Options::parse(options.iter().map(|&option| option.to_owned())).map(Mode::Setup)
-        }
-        _ => Err(format!("unknown argument: {}\n\n{USAGE}", args.join(" "))),
-    }
-}
-
 fn main() {
-    let mode = parse_args(std::env::args().skip(1)).unwrap_or_else(|message| {
+    let mode = cli::parse(std::env::args().skip(1)).unwrap_or_else(|message| {
         eprintln!("{message}");
         std::process::exit(2);
     });
+    let config = Config::default_path();
     let result = match mode {
-        Mode::Help => {
-            println!("{USAGE}");
-            Ok(())
-        }
+        Mode::Help(topic) => sys::print(&topic.help()),
         Mode::Version => {
             println!("voicy {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        Mode::Setup(options) => setup::run(&options).map_err(|e| format!("setup: {e}")),
-        Mode::Config => edit::run(&Config::default_path()),
-        Mode::Add(phrase) => add::run(&Config::default_path(), phrase.as_deref()),
-        Mode::Tune(dir) => tune::run(&Config::default_path(), dir),
-        Mode::Replay(dir) => replay::run(&Config::default_path(), &dir),
-        Mode::Listen => {
+        Mode::Run => {
             single_heap();
-            run(&Config::default_path())
+            run(&config)
         }
+        Mode::Install { yes } => service::install(yes),
+        Mode::Uninstall { yes } => service::uninstall(yes),
+        Mode::Start => service::start(),
+        Mode::Stop => service::stop(),
+        Mode::Restart => service::restart(),
+        Mode::Status => service::status(&config),
+        Mode::Logs => service::logs(),
+        Mode::ConfigPath => {
+            println!("{}", config.display());
+            Ok(())
+        }
+        Mode::ConfigShow => show_config(&config),
+        Mode::ConfigEdit => edit::edit(&config),
+        Mode::ConfigCheck => edit::check(&config),
+        Mode::List => Config::load(&config).and_then(|config| sys::print(&config.list())),
+        Mode::Add(phrase) => add::run(&config, phrase.as_deref()),
+        Mode::Tune(dir) => tune::run(&config, dir),
+        Mode::Replay(dir) => replay::run(&config, &dir),
     };
     if let Err(message) = result {
         eprintln!("voicy: {message}");
         std::process::exit(1);
     }
+}
+
+/// The file as it is, even wrong.
+fn show_config(path: &Path) -> Result<(), String> {
+    Config::create(path)?;
+    let text = std::fs::read_to_string(path).map_err(sys::at(path))?;
+    sys::print(&text)
 }
 
 #[derive(Default)]
@@ -212,16 +169,17 @@ fn run(config: &Path) -> Result<(), String> {
         .inspect_err(|message| eprintln!("warning: {message}"))
         .ok();
     let show = |listening: bool| {
+        switch::set_listening(&bus, listening);
         if let Some(tray) = &tray {
             tray.update(|tray| tray.listening = listening);
         }
     };
 
-    // What Listen and Stop asked for last. A session that ends on its own (a
+    // What Resume and Pause asked for last. A session that ends on its own (a
     // wrong config) leaves it, so that Reload starts it again.
-    let mut listening = starts_listening(tray.is_some(), Stopped::file().get());
+    let mut listening = starts_listening(tray.is_some(), Paused::file().get());
     if !listening {
-        eprintln!("starting stopped, as it was left: Listen, in the tray, starts it");
+        eprintln!("starting paused, as it was left: Resume, in the tray, has it listen");
     }
     loop {
         // Requests sent before the session would end it at once.
@@ -240,12 +198,12 @@ fn run(config: &Path) -> Result<(), String> {
                 return listened;
             }
             match listened {
-                // Asked to stop meanwhile: the user knows.
+                // Asked to pause meanwhile: the user knows.
                 Err(message) if requests.interrupting() => eprintln!("voicy: {message}"),
                 Err(message) => alerts.stopped(&message),
                 Ok(()) => {}
             }
-            eprintln!("stopped");
+            eprintln!("not listening");
         }
         let Some(next) = after(listening, requests.wait()) else {
             return Ok(());
@@ -255,15 +213,15 @@ fn run(config: &Path) -> Result<(), String> {
 }
 
 /// Without the tray, nothing could start it later: voicy listens anyway.
-fn starts_listening(tray: bool, stopped: Result<bool, String>) -> bool {
-    let stopped = stopped.unwrap_or_else(|message| {
-        eprintln!("warning: was voicy stopped? {message}");
+fn starts_listening(tray: bool, paused: Result<bool, String>) -> bool {
+    let paused = paused.unwrap_or_else(|message| {
+        eprintln!("warning: was voicy paused? {message}");
         false
     });
-    if stopped && !tray {
-        eprintln!("warning: voicy was left stopped, but listens: no tray to start it from");
+    if paused && !tray {
+        eprintln!("warning: voicy was left paused, but listens: no tray to resume it from");
     }
-    !tray || !stopped
+    !tray || !paused
 }
 
 /// Whether voicy listens after `requests`, given whether it did before them;
@@ -273,8 +231,8 @@ fn after(listening: bool, requests: impl IntoIterator<Item = Request>) -> Option
         .into_iter()
         .try_fold(listening, |listening, request| match request {
             Request::Quit => None,
-            Request::Stop => Some(false),
-            Request::Listen => Some(true),
+            Request::Pause => Some(false),
+            Request::Resume => Some(true),
             Request::Reload => Some(listening),
         })
 }
@@ -694,48 +652,11 @@ fn peak_memory_kb() -> u64 {
 mod tests {
     use super::*;
 
-    fn mode(line: &str) -> Result<Mode, String> {
-        parse_args(line.split_whitespace().map(String::from))
-    }
-
     fn segment(speech_ms: u64, gap_ms: Option<u64>) -> Segment {
         Segment {
             samples: vec![],
             speech: Duration::from_millis(speech_ms),
             gap_before: gap_ms.map(Duration::from_millis),
-        }
-    }
-
-    #[test]
-    fn modes() {
-        assert_eq!(mode(""), Ok(Mode::Listen));
-        assert_eq!(mode("-h"), Ok(Mode::Help));
-        assert_eq!(mode("--version"), Ok(Mode::Version));
-        assert!(matches!(mode("setup --yes"), Ok(Mode::Setup(_))));
-        assert_eq!(mode("setup --help"), Ok(Mode::Help));
-        assert_eq!(mode("config"), Ok(Mode::Config));
-        assert_eq!(mode("command add"), Ok(Mode::Add(None)));
-        let phrase = Some("go dictate".into());
-        assert_eq!(mode("command add go dictate"), Ok(Mode::Add(phrase)));
-        assert_eq!(mode("tune"), Ok(Mode::Tune(None)));
-        assert_eq!(mode("tune a"), Ok(Mode::Tune(Some("a".into()))));
-        assert_eq!(mode("replay a"), Ok(Mode::Replay("a".into())));
-    }
-
-    #[test]
-    fn bad_arguments_are_refused() {
-        for line in [
-            "--loud",
-            "a.wav",
-            "setup --loud",
-            "command",
-            "command add --loud",
-            "tune --loud",
-            "replay",
-            "--version x",
-            "--no-tray",
-        ] {
-            assert!(mode(line).is_err(), "{line}");
         }
     }
 
@@ -879,13 +800,13 @@ mod tests {
 
     #[test]
     fn requests_fold_into_listening_or_not() {
-        use Request::{Listen, Quit, Reload, Stop};
+        use Request::{Pause, Quit, Reload, Resume};
         assert_eq!(after(true, [Reload]), Some(true));
         assert_eq!(after(false, [Reload]), Some(false));
-        assert_eq!(after(true, [Stop, Reload]), Some(false));
-        assert_eq!(after(true, [Reload, Stop]), Some(false));
-        assert_eq!(after(false, [Listen, Reload]), Some(true));
-        assert_eq!(after(true, [Reload, Quit, Listen]), None);
+        assert_eq!(after(true, [Pause, Reload]), Some(false));
+        assert_eq!(after(true, [Reload, Pause]), Some(false));
+        assert_eq!(after(false, [Resume, Reload]), Some(true));
+        assert_eq!(after(true, [Reload, Quit, Resume]), None);
     }
 
     #[test]

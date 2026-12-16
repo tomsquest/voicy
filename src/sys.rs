@@ -1,7 +1,7 @@
 //! Small helpers over the system: XDG directories, files, child processes.
 
 use std::fmt::Display;
-use std::io::{BufRead as _, Write as _};
+use std::io::{BufRead as _, ErrorKind, Write as _};
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -42,6 +42,15 @@ pub fn create_parent(path: &Path) -> Result<(), String> {
 pub fn write(path: &Path, text: &str) -> Result<(), String> {
     create_parent(path)?;
     std::fs::write(path, text).map_err(at(path))
+}
+
+/// Prints `text`, perhaps into a pipe closed early (`| head`).
+pub fn print(text: &str) -> Result<(), String> {
+    let mut out = std::io::stdout().lock();
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Err(e) if e.kind() != ErrorKind::BrokenPipe => Err(e.to_string()),
+        _ => Ok(()),
+    }
 }
 
 /// Runs a command to its end; an error, which names it, unless it succeeds.

@@ -3,7 +3,7 @@
 //! are voicy's own icons, in the panel's text color: theme icons vary too much
 //! (Papirus draws a muted microphone at 35% opacity).
 //!
-//! Left click starts or stops listening; the menu also opens the config and
+//! Left click pauses or resumes listening; the menu also opens the config and
 //! quits. Built on ksni, which runs on zbus 5: move voicy to zbus 6 once ksni
 //! does, so that the binary keeps a single D-Bus library.
 
@@ -16,19 +16,19 @@ use ksni::blocking::TrayMethods as _;
 use ksni::menu::{MenuItem, StandardItem};
 
 use crate::notify::Alerts;
-use crate::stopped::Stopped;
+use crate::paused::Paused;
 use crate::sys;
 
 /// What the tray, Ctrl+C or SIGHUP ask of the main loop.
 pub enum Request {
-    Listen,
-    Stop,
-    /// Listen again, with the config read again, if listening.
+    Resume,
+    Pause,
+    /// Listens again, with the config read again, if listening.
     Reload,
     Quit,
 }
 
-/// Requests to the main loop. One other than Listen waiting ends the
+/// Requests to the main loop. One other than Resume waiting ends the
 /// listening session.
 #[derive(Clone, Default)]
 pub struct Requests(Arc<(Mutex<VecDeque<Request>>, Condvar)>);
@@ -43,7 +43,7 @@ impl Requests {
     pub fn interrupting(&self) -> bool {
         lock(&self.0.0)
             .iter()
-            .any(|request| !matches!(request, Request::Listen))
+            .any(|request| !matches!(request, Request::Resume))
     }
 
     pub fn take(&self) -> Vec<Request> {
@@ -130,13 +130,13 @@ impl Tray {
     fn toggle(&self) {
         // Saved here, not by the main loop: only the user's choice is, never a
         // stop for another reason, and a Quit that follows can't lose it.
-        if let Err(message) = Stopped::file().set(self.listening) {
+        if let Err(message) = Paused::file().set(self.listening) {
             eprintln!("warning: the next start won't remember this: {message}");
         }
         self.requests.send(if self.listening {
-            Request::Stop
+            Request::Pause
         } else {
-            Request::Listen
+            Request::Resume
         });
     }
 
@@ -178,9 +178,9 @@ impl ksni::Tray for Tray {
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
         let (label, icon) = if self.listening {
-            ("Stop", "media-playback-stop")
+            ("Pause", "media-playback-pause")
         } else {
-            ("Listen", "media-playback-start")
+            ("Resume", "media-playback-start")
         };
         vec![
             item(label, icon, |tray| tray.toggle()),

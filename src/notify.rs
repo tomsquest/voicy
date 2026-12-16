@@ -134,7 +134,7 @@ impl Notifier {
             (NotificationKind::Freedesktop, NOTIFICATIONS),
         ] {
             let used = shown.iter().any(|s| s.how.enabled && s.how.kind == kind);
-            if used && !has_owner(bus, service) {
+            if used && !has_owner(bus, service).unwrap_or(false) {
                 eprintln!("warning: nothing owns {service} on D-Bus: notifications may not show");
             }
         }
@@ -251,17 +251,15 @@ fn site(url: &str) -> &str {
 }
 
 /// Whether a client owns `name` on the bus.
-fn has_owner(bus: &Connection, name: &str) -> bool {
+pub fn has_owner(bus: &Connection, name: &str) -> zbus::Result<bool> {
     let reply = zbus::block_on(bus.call_method(
         Some("org.freedesktop.DBus"),
         "/org/freedesktop/DBus",
         Some("org.freedesktop.DBus"),
         "NameHasOwner",
         &(name,),
-    ));
-    reply
-        .and_then(|reply| reply.body().deserialize())
-        .unwrap_or(false)
+    ))?;
+    reply.body().deserialize()
 }
 
 fn desktop_notification(

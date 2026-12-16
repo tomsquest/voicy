@@ -69,7 +69,7 @@ pub fn run(path: &Path, dir: Option<PathBuf>) -> Result<(), String> {
     if new {
         println!(
             "until the next reboot: move them to keep them. To start voicy again:\n  \
-             systemctl --user start voicy"
+             voicy start"
         );
     }
     Ok(())

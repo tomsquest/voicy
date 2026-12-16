@@ -5,12 +5,12 @@
 // Each option is described in schema.json, next to this file: an editor that
 // reads it shows the description, completes, and checks what you write.
 //
-// Edit it with `voicy config`, which checks it and has voicy read it again.
-// Edited otherwise, it applies at the next Listen from the tray icon, or
-// `systemctl --user reload voicy`. A mistake stops voicy from listening: a
-// notification says where it is.
+// Edit it with `voicy config edit`, which checks it and has voicy read it again.
+// Edited otherwise, it applies at the next Resume from the tray icon, or
+// `voicy restart`. A mistake stops voicy from listening: a notification says
+// where it is.
 //
-// Each line of voicy's log (journalctl --user -u voicy -f) ends with what each
+// Each line of voicy's log (`voicy logs`) ends with what each
 // step took after you stopped speaking, e.g.
 //   mic 43 + silence 48 + decode 7 + notify 0 = 98 ms
 // so that you can tune "listen" and see the difference.

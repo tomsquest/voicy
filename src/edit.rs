@@ -1,4 +1,5 @@
-//! `voicy config`: opens the config in the user's editor, then checks it.
+//! `voicy config edit` and `check`: opens the config in the user's editor, and
+//! checks it.
 
 use std::path::Path;
 use std::process::Command;
@@ -8,11 +9,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use signal_hook::consts::{SIGINT, SIGQUIT};
 
 use crate::config::Config;
-use crate::{setup, sys, vosk};
+use crate::{service, sys, vosk};
 
 /// Edits the config, writing the default one first if there is none, until
 /// it is right or the user gives up.
-pub fn run(path: &Path) -> Result<(), String> {
+pub fn edit(path: &Path) -> Result<(), String> {
     Config::create(path)?;
     let Some(editor) = editor() else {
         // xdg-open doesn't wait for the editor: nothing to check yet.
@@ -42,7 +43,7 @@ pub fn run(path: &Path) -> Result<(), String> {
         );
         interruptible.store(true, Ordering::SeqCst);
         edited?;
-        let Check { problems, broken } = check(path);
+        let Check { problems, broken } = Check::of(path);
         if problems.is_empty() {
             println!("The config is right.");
             break;
@@ -57,7 +58,17 @@ pub fn run(path: &Path) -> Result<(), String> {
             break;
         }
     }
-    setup::reload()
+    service::reload()
+}
+
+/// Checks the config, without the editor.
+pub fn check(path: &Path) -> Result<(), String> {
+    let problems = Check::of(path).problems;
+    if problems.is_empty() {
+        println!("The config is right.");
+        return Ok(());
+    }
+    Err(format!("checking the config:\n- {}", problems.join("\n- ")))
 }
 
 fn editor() -> Option<String> {
@@ -74,25 +85,27 @@ struct Check {
     broken: bool,
 }
 
-fn check(path: &Path) -> Check {
-    let config = match Config::load(path) {
-        Ok(config) => config,
-        Err(message) => {
-            return Check {
-                problems: vec![message],
-                broken: true,
-            };
+impl Check {
+    fn of(path: &Path) -> Self {
+        let config = match Config::load(path) {
+            Ok(config) => config,
+            Err(message) => {
+                return Self {
+                    problems: vec![message],
+                    broken: true,
+                };
+            }
+        };
+        // Vosk failing to load (offline, say) isn't the config's fault.
+        let loaded = vosk::Model::load()
+            .and_then(|model| vosk::Vosk::new(&model, config.phrases(), config.listen.gain));
+        let problems = match loaded {
+            Ok((_vosk, left_out)) => left_out,
+            Err(message) => vec![format!("phrases not checked: {message}")],
+        };
+        Self {
+            problems,
+            broken: false,
         }
-    };
-    // Vosk failing to load (offline, say) isn't the config's fault.
-    let loaded = vosk::Model::load()
-        .and_then(|model| vosk::Vosk::new(&model, config.phrases(), config.listen.gain));
-    let problems = match loaded {
-        Ok((_vosk, left_out)) => left_out,
-        Err(message) => vec![format!("phrases not checked: {message}")],
-    };
-    Check {
-        problems,
-        broken: false,
     }
 }

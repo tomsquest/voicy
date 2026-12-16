@@ -14,7 +14,7 @@ use zbus::Connection;
 use zbus::connection::Builder;
 
 use crate::kwin::Kwin;
-use crate::notify::Alerts;
+use crate::notify::{self, Alerts};
 use crate::sys;
 
 /// Owned by the one voicy that runs.
@@ -30,11 +30,19 @@ pub struct Switcher {
     kwin: Kwin,
 }
 
-/// What the KWin script calls back.
-struct Launcher;
+/// What the KWin script calls back, and `voicy status` asks.
+#[derive(Default)]
+struct Launcher {
+    listening: bool,
+}
 
 #[zbus::interface(name = "com.tomsquest.voicy.Launcher")]
 impl Launcher {
+    #[zbus(property)]
+    fn listening(&self) -> bool {
+        self.listening
+    }
+
     #[expect(clippy::unused_self, reason = "zbus calls it on the served object")]
     fn launch(&self, desktop_id: String, #[zbus(connection)] bus: &Connection) {
         let alerts = Alerts::new(bus.clone());
@@ -52,7 +60,7 @@ pub fn session_bus() -> Result<Connection, String> {
 fn connect(builder: zbus::Result<Builder<'_>>) -> Result<Connection, String> {
     zbus::block_on(async {
         builder?
-            .serve_at(OBJECT, Launcher)?
+            .serve_at(OBJECT, Launcher::default())?
             .name(NAME)?
             // zbus's defaults would take the name from the voicy that runs.
             .allow_name_replacements(false)
@@ -62,9 +70,39 @@ fn connect(builder: zbus::Result<Builder<'_>>) -> Result<Connection, String> {
     })
     .map_err(|e| match e {
         zbus::Error::NameTaken => "already running. To stop it: Quit in its tray icon's menu, \
-                                   or `systemctl --user stop voicy` if it is the service"
+                                   or `voicy stop` if it is the service"
             .into(),
         e => format!("session D-Bus: {e}"),
+    })
+}
+
+/// Tells `voicy status`, on the [`session_bus`], whether voicy listens.
+pub fn set_listening(bus: &Connection, listening: bool) {
+    let launcher = zbus::block_on(bus.object_server().interface::<_, Launcher>(OBJECT));
+    if let Ok(launcher) = launcher {
+        zbus::block_on(launcher.get_mut()).listening = listening;
+    }
+}
+
+/// Whether the voicy that runs, the service or not, listens; None if none runs.
+pub fn listening() -> Result<Option<bool>, String> {
+    zbus::block_on(Connection::session())
+        .and_then(|bus| listening_on(&bus))
+        .map_err(|e| match e {
+            zbus::Error::FDO(e) if matches!(*e, zbus::fdo::Error::UnknownProperty(_)) => {
+                "another version of voicy runs: quit it, or run `voicy install`".into()
+            }
+            e => format!("session D-Bus: {e}"),
+        })
+}
+
+fn listening_on(bus: &Connection) -> zbus::Result<Option<bool>> {
+    if !notify::has_owner(bus, NAME)? {
+        return Ok(None);
+    }
+    zbus::block_on(async {
+        let voicy = zbus::Proxy::new(bus, NAME, OBJECT, INTERFACE).await?;
+        voicy.get_property("Listening").await.map(Some)
     })
 }
 
@@ -299,6 +337,19 @@ mod tests {
         assert!(refused.starts_with("already running"), "{refused}");
         zbus::block_on(first.close()).unwrap();
         assert!(bus.connect().is_ok());
+    }
+
+    #[test]
+    fn tells_whether_it_listens() {
+        let bus = PrivateBus::start();
+        let asker = zbus::block_on(Builder::address(bus.address.as_str()).unwrap().build());
+        let asker = asker.unwrap();
+        assert_eq!(listening_on(&asker), Ok(None));
+        let voicy = bus.connect().unwrap();
+        for listening in [false, true, false] {
+            set_listening(&voicy, listening);
+            assert_eq!(listening_on(&asker), Ok(Some(listening)));
+        }
     }
 
     #[test]

@@ -12,7 +12,7 @@ use crate::config::{self, Action, Command, CommandListen, CommandNotification, C
 use crate::replay::{self, Mistakes, Recording};
 use crate::segmenter::{FRAME_DURATION, Frame, Moment};
 use crate::vosk::Model;
-use crate::{Ears, Respond, audio, jsonc, segmenter, setup, switch, sys};
+use crate::{Ears, Respond, audio, jsonc, segmenter, service, switch, sys};
 
 /// How many times the user says the phrase.
 const TAKES: usize = 3;
@@ -69,7 +69,7 @@ pub fn run(path: &Path, phrase: Option<&str>) -> Result<(), String> {
         )
     })?;
     sys::write(path, &new)?;
-    setup::reload()
+    service::reload()
 }
 
 /// The config with `entry` as its last command, if that makes a right one.
@@ -364,7 +364,7 @@ fn chosen(
 /// Records the user saying `phrase`, [`TAKES`] times. voicy's service is stopped
 /// meanwhile: it would obey what it hears.
 fn record(config: &Config, phrase: &str) -> Result<Vec<Vec<i16>>, String> {
-    let paused = setup::pause()?;
+    let paused = service::suspend()?;
     // Dropped before the service starts again, which needs it.
     let _bus = switch::session_bus()?;
     let audio::Microphone {

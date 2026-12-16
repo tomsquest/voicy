@@ -55,7 +55,7 @@ pub struct Listen {
     ///
     /// Or a PulseAudio/PipeWire source name, which wins over the sound
     /// settings: list them with `pactl list short sources`. voicy waits 10 s
-    /// for a name it can't find, then stops, and notifies the list: Listen,
+    /// for a name it can't find, then stops, and notifies the list: Resume,
     /// in the tray, tries again. If that microphone goes away while voicy
     /// listens, `PipeWire` moves voicy to the default one.
     ///
@@ -471,6 +471,23 @@ impl Config {
         Ok(())
     }
 
+    /// The commands, one per line: their phrases, then what they do.
+    pub fn list(&self) -> String {
+        let rows: Vec<(String, String)> = self
+            .commands
+            .iter()
+            .map(|command| (command.trigger.join(" | "), command.what_it_does()))
+            .collect();
+        let width = rows
+            .iter()
+            .map(|(phrases, _)| phrases.chars().count())
+            .max();
+        let width = width.unwrap_or(0);
+        rows.iter().fold(String::new(), |list, (phrases, does)| {
+            list + &format!("{phrases:width$}  {does}\n")
+        })
+    }
+
     /// Reads the config, writing the default one first if there is none.
     pub fn load(path: &Path) -> Result<Self, String> {
         Self::create(path)?;
@@ -823,6 +840,21 @@ mod tests {
         assert_eq!(
             config.commands[0].what_it_does(),
             "switch to code, run murmure --transcription, wait 500 ms, press ctrl+enter"
+        );
+    }
+
+    #[test]
+    fn lists_the_commands_in_columns() {
+        let config = Config::parse(
+            r#"{"min_confidence": 0.8, "commands": [
+                {"trigger": ["à", "go b"], "actions": [{"open": "https://a.b"}]},
+                {"trigger": ["go"], "actions": [{"keys": "enter"}, {"wait_ms": 5}]}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            config.list(),
+            "à | go b  open https://a.b\ngo        press enter, wait 5 ms\n"
         );
     }
 
