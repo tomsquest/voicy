@@ -3,10 +3,9 @@
 use std::process::Command;
 
 use crate::config::{Action, Config};
-use crate::switch::Switcher;
+use crate::switch::{Switcher, desktop_entry};
 use crate::sys;
 
-#[derive(Default)]
 pub struct Opener {
     /// The default browser's desktop id, e.g. "firefox".
     pub browser: Option<String>,
@@ -15,10 +14,7 @@ pub struct Opener {
 impl Opener {
     /// Finds the default browser, if a command opens a URL.
     pub fn new(config: &Config) -> Self {
-        let opens = config
-            .commands
-            .iter()
-            .any(|command| matches!(command.action, Action::Open(_)));
+        let opens = config.any_action(|action| matches!(action, Action::Open(_)));
         let browser = opens.then(default_browser).flatten();
         if opens && browser.is_none() {
             eprintln!("warning: no default browser (xdg-settings): a URL opens behind");
@@ -39,8 +35,8 @@ impl Opener {
         // kde-open starts a browser in a systemd scope of its own, as kstart
         // does, so that it outlives voicy's service. xdg-open runs it as
         // voicy's child unless it knows the desktop is KDE.
-        sys::spawn(Command::new("kde-open").arg(url))
-            .or_else(|_| sys::spawn(Command::new("xdg-open").arg(url)))
+        sys::spawn_quiet(Command::new("kde-open").arg(url))
+            .or_else(|_| sys::spawn_quiet(Command::new("xdg-open").arg(url)))
     }
 }
 
@@ -56,6 +52,29 @@ fn default_browser() -> Option<String> {
         let output = Command::new(command[0]).args(&command[1..]).output().ok()?;
         let answer = String::from_utf8(output.stdout).ok()?;
         let id = answer.trim().strip_suffix(".desktop")?;
-        (output.status.success() && !id.is_empty()).then(|| id.into())
+        (output.status.success() && !id.is_empty()).then(|| installed(id))
     })
+}
+
+/// The app behind a `userapp-Firefox-BU7HO3`, which the desktop makes for a
+/// browser set as the default by hand: no window has that id, nor does its file
+/// name their class.
+fn installed(id: &str) -> String {
+    id.strip_prefix("userapp-")
+        .and_then(|rest| rest.rsplit_once('-'))
+        .map(|(name, _)| name.to_lowercase())
+        .filter(|app| desktop_entry(app).is_some())
+        .unwrap_or_else(|| id.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unknown_app_keeps_its_id() {
+        for id in ["firefox", "userapp-voicytestnosuchapp-BU7HO3", "userapp-x"] {
+            assert_eq!(installed(id), id);
+        }
+    }
 }

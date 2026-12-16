@@ -1,7 +1,8 @@
 # voicy
 
-Say "go claude", switch to Claude. Voicy listens all the time and switches to
-the app each command asks for, or opens a web page, on KDE Plasma 6.
+Say "go claude", switch to Claude. Voicy listens all the time and does what each
+command asks for: switch to an app, open a web page, run a shell command, press
+keys; on KDE Plasma 6.
 
 ```
 microphone (cpal) -> earshot VAD -> segments -> filter -> Vosk, the config's phrases -> KWin
@@ -23,13 +24,22 @@ microphone (cpal) -> earshot VAD -> segments -> filter -> Vosk, the config's phr
   Plasma launch the app (`kstart --application`), in a scope of its own.
 - **Opening**: a command may open a URL instead, "go github": voicy raises
   the default browser's most recent window, and `kde-open` opens the page.
+- **Running**: a command may run a shell command, in a systemd scope of its own:
+  it outlives voicy.
+- **Keys**: a command may press keys in the window in front. voicy writes them to
+  a virtual keyboard of its own (`/dev/uinput`), plugged in only when a command
+  needs it.
+- **Several actions**: one after the other, on a thread of their own. After a
+  switch or an open, voicy waits for the app to be in front, 5 s at most; when an action
+  fails, the rest is dropped, so that keys don't go to another app.
 - **Notification**: what the command does, "Switch to Firefox", in Plasma's
   on-screen display or a desktop notification; a question when a command
   was almost heard.
 
 Each line of the log ends with what each step took after the end of speech,
-e.g. `mic 43 + silence 48 + decode 6 + notify 0 + switch 4 = 101 ms`,
-with `silence 0` when it was obeyed while you spoke.
+e.g. `mic 43 + silence 48 + decode 6 + notify 0 = 97 ms`, with `silence 0` when
+it was obeyed while you spoke. Another line says what its actions took, once
+done: `go firefox: done | switch 4 = 4 ms`.
 
 Live, it uses 2 to 3% of one core while people talk around it, and 140 MB of RAM.
 
@@ -76,16 +86,45 @@ an error. A refused service keeps trying, and takes over once the other quits.
 
 ## Config
 
-`~/.config/voicy/config.toml`, written on first run from
-[src/config.toml](src/config.toml), which documents it: the
-confidence threshold, how voicy listens (which microphone, its buffer, silences,
-filter), the notification, and each command: the phrases you say for it, and
-the app it switches to, or the URL it opens.
+`~/.config/voicy/config.jsonc`, JSON with comments, written on first run from
+[src/config.jsonc](src/config.jsonc): the confidence threshold, how voicy listens
+(which microphone, its buffer, silences, filter), the notification, and the
+commands: the phrases that trigger each, and its actions.
 
-```toml
-[[command]]
-say = ["go github", "ouvre github"]
-open = "https://github.com"
+```jsonc
+{
+  "trigger": ["go dictée"],
+  "notification": { "text": "Dictate to Claude" },
+  "actions": [
+    { "switch": "com.anthropic.Claude" },
+    { "run": "murmure --transcription" }
+  ]
+},
+{
+  "trigger": ["ferme la fenêtre"],
+  // Harmful by mistake: voicy must be sure, and hear the whole phrase.
+  "min_confidence": 0.95,
+  "listen": { "while_speaking": false },
+  "actions": [{ "keys": "alt+f4" }]
+}
+```
+
+An action is one of `switch` (an app), `open` (a URL), `run` (a shell command),
+`keys` and `wait_ms`. A command may have its own `min_confidence`,
+`listen.while_speaking`, and `notification` (`enabled`, `text`, `type`,
+`duration_ms`); the general ones apply otherwise.
+
+voicy writes `schema.json` next to the config: with it, an editor completes the
+options, describes them, and checks them. IntelliJ and VS Code need nothing
+else; Vim needs a JSON language server (`jsonls`).
+
+`keys` needs write access to `/dev/uinput`. If voicy warns that it has none, run
+this, then start voicy again:
+
+```bash
+echo 'KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/60-voicy-uinput.rules
+sudo udevadm control --reload-rules
+sudo udevadm trigger --property-match=DEVNAME=/dev/uinput
 ```
 
 voicy warns about phrases it can't hear: the model doesn't know their words.
@@ -107,7 +146,7 @@ systemctl --user start voicy
 
 It has you say each phrase three times, then talk for two minutes. It then
 replays the recordings with other `min_confidence`, `gain` and
-`while_speaking_confidence`, and prints the settings that make the fewest
+`while_speaking_confidence` (a command's own `min_confidence` stays), and prints the settings that make the fewest
 mistakes, for you to put in the config, and the phrases that stay hard to hear.
 
 The recordings stay on your machine, in `/tmp/voicy-tune-<time>`: move them to
@@ -121,7 +160,7 @@ or `<time>_action_go-claude_...wav`, holds "go claude"; any other, no command.
 ## Replay a false positive
 
 To find out why a command fired by mistake, record what voicy decodes: in the
-config, set `record_dir` in `[debug]`, e.g. `"~/Dev/voicy/data/segments"`.
+config, set `record_dir` in `debug`, e.g. `"~/Dev/voicy/data/segments"`.
 Each segment voicy decodes is then saved as a WAV, with about 1 s before and
 after it, named after what voicy did:
 `20261213-163659.042_action_go-firefox_0.98.wav`. The log line gives the name. It

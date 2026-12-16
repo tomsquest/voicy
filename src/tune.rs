@@ -106,7 +106,8 @@ impl std::fmt::Display for Settings {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "min_confidence = {:?}\n\n[listen]\ngain = {:?}\nwhile_speaking_confidence = {:?}",
+            "\"min_confidence\": {:?}\n\nand in \"listen\":\n\n\
+             \"gain\": {:?}\n\"while_speaking_confidence\": {:?}",
             self.min_confidence, self.gain, self.while_speaking_confidence
         )
     }

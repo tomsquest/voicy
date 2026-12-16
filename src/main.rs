@@ -1,9 +1,11 @@
-//! voicy: listens all the time, and switches to the app each command asks for.
+//! voicy: listens all the time, and does what each command asks for.
 
+mod actions;
 mod audio;
 mod config;
 mod eager;
 mod edit;
+mod keyboard;
 mod kwin;
 mod notify;
 mod open;
@@ -22,7 +24,8 @@ use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use config::{Action, Config};
+use actions::Actor;
+use config::Config;
 use eager::{Eager, Look};
 use notify::Notifier;
 use record::Recorder;
@@ -41,9 +44,10 @@ usage: voicy
        voicy setup [--remove] [--yes]
        voicy --version
 
-Listens to the microphone, and switches to the app each command asks for, on
-KDE Plasma 6, e.g. \"go firefox\". The commands, and what to say for each, are
-in ~/.config/voicy/config.toml, written on first run.
+Listens to the microphone, and does what each command asks for, on KDE Plasma 6:
+\"go firefox\" switches to Firefox. A command may also open a web page, run a
+shell command, or press keys. The commands, and what to say for each, are in
+~/.config/voicy/config.jsonc, written on first run.
 
 voicy            listen, with a tray icon to stop, listen again, or quit
 config           edit the config in $VISUAL or $EDITOR, then check it
@@ -267,8 +271,7 @@ fn listen(config: &Path, bus: &Connection, requests: &tray::Requests) -> Result<
     let respond = Respond {
         config: &config,
         notifier: Notifier::new(&config, &kwin, opener.browser.as_deref()),
-        switcher: Some(switch::Switcher::new(kwin)),
-        opener,
+        actor: Some(Actor::new(&config, switch::Switcher::new(kwin), opener)),
     };
     let started = Instant::now();
     let (mut ears, left_out) = Ears::new(respond)?;
@@ -400,7 +403,10 @@ impl<'a> Ears<'a> {
             });
         }
         let silence = match moment {
-            Moment::Speech if listen.while_speaking && self.eager.is_due(segment.speech) => {
+            Moment::Speech
+                if self.respond.config.any_while_speaking()
+                    && self.eager.is_due(segment.speech) =>
+            {
                 Duration::ZERO
             }
             Moment::Speech | Moment::Quiet => {
@@ -425,7 +431,9 @@ impl<'a> Ears<'a> {
                 let look = self.respond.look(&decision);
                 self.eager.confirms(segment.speech, look)
             }
-            Moment::Pause => decision.sure(self.respond.config.min_confidence).is_some(),
+            Moment::Pause => decision
+                .sure(|i| self.respond.config.min_confidence(i))
+                .is_some(),
             Moment::End => true,
         };
         if !answer {
@@ -433,9 +441,6 @@ impl<'a> Ears<'a> {
         }
         self.obeyed = (!ended).then_some(segment.speech);
         let outcome = self.respond.to(&decision, &mut steps);
-        if let Outcome::Action(_, Err(message)) = &outcome {
-            eprintln!("{message}");
-        }
         let acted = matches!(outcome, Outcome::Action(..));
         self.stats.actions += u32::from(acted);
         // After the response: recording never delays it.
@@ -473,9 +478,8 @@ fn segmenter(listen: &config::Listen) -> Segmenter {
 struct Respond<'a> {
     config: &'a Config,
     /// None to only say what it would do: tests, `voicy replay`.
-    switcher: Option<switch::Switcher>,
+    actor: Option<Actor>,
     notifier: Option<Notifier>,
-    opener: open::Opener,
 }
 
 impl<'a> Respond<'a> {
@@ -483,9 +487,8 @@ impl<'a> Respond<'a> {
     fn nothing(config: &'a Config) -> Self {
         Self {
             config,
-            switcher: None,
+            actor: None,
             notifier: None,
-            opener: open::Opener::default(),
         }
     }
 }
@@ -494,40 +497,37 @@ impl Respond<'_> {
     /// What was heard, while the user still speaks.
     fn look(&self, decision: &vosk::Decision) -> Look {
         let config = self.config;
-        let min_confidence = config
-            .min_confidence
-            .max(config.listen.while_speaking_confidence);
+        let min_confidence = |i| {
+            config
+                .min_confidence(i)
+                .max(config.listen.while_speaking_confidence)
+        };
         match decision.sure(min_confidence) {
-            Some(command) => Look::Command(command),
+            Some(command) if config.while_speaking(command) => Look::Command(command),
+            // Obeyed in the pause that follows it.
+            Some(_) => Look::Maybe,
             None if decision.may_start => Look::Maybe,
             None => Look::Other,
         }
     }
 
-    /// Notifies the command heard, if any, and acts if it is sure. Adds the
-    /// time each took to `steps`.
+    /// Notifies the command heard, if any, and starts its actions if it is sure.
+    /// Adds the time that took to `steps`.
     fn to(&self, decision: &vosk::Decision, steps: &mut Steps) -> Outcome<'_> {
         let config = self.config;
         let Some(i) = decision.command else {
             return Outcome::Nothing;
         };
         let command = &config.commands[i];
-        if decision.confidence < config.min_confidence {
+        if decision.confidence < config.min_confidence(i) {
             self.notify(steps, |notifier| notifier.unsure(i));
             return Outcome::Unsure(command.first_phrase());
         }
         self.notify(steps, |notifier| notifier.done(i));
-        let done = match (&self.switcher, &command.action) {
-            (Some(switcher), Action::Switch { app, class }) => {
-                steps.time("switch", || switcher.switch(app, class.as_deref()))
-            }
-            (Some(switcher), Action::Open(url)) => {
-                steps.time("open", || self.opener.open(url, switcher))
-            }
-            (None, _) => Ok(()),
-        };
-        let done = done.map_err(|message| format!("{}: {message}", command.action));
-        Outcome::Action(command, done)
+        if let Some(actor) = &self.actor {
+            actor.start(i);
+        }
+        Outcome::Action(command)
     }
 
     fn notify(&self, steps: &mut Steps, show: impl FnOnce(&Notifier)) {
@@ -542,8 +542,8 @@ enum Outcome<'a> {
     Nothing,
     /// A command's first phrase, heard too unsure.
     Unsure(&'a str),
-    /// A command, and whether its action worked.
-    Action(&'a config::Command, Result<(), String>),
+    /// A command, obeyed.
+    Action(&'a config::Command),
 }
 
 impl Outcome<'_> {
@@ -562,8 +562,13 @@ impl std::fmt::Display for Outcome<'_> {
         match self {
             Self::Nothing => write!(f, "no action"),
             Self::Unsure(name) => write!(f, "{name}?  ignored: low confidence"),
-            Self::Action(command, _) => {
-                write!(f, "ACTION {} ({})", command.first_phrase(), command.action)
+            Self::Action(command) => {
+                write!(
+                    f,
+                    "ACTION {} ({})",
+                    command.first_phrase(),
+                    command.what_it_does()
+                )
             }
         }
     }
@@ -704,7 +709,7 @@ mod tests {
     }
 
     fn default_config() -> Config {
-        Config::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src/config.toml")).unwrap()
+        Config::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src/config.jsonc")).unwrap()
     }
 
     /// Ears that only say what they would do.

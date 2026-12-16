@@ -7,6 +7,7 @@
 
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use zbus::Connection;
 use zbus::connection::Builder;
@@ -18,6 +19,10 @@ use crate::sys;
 const NAME: &str = "com.tomsquest.voicy";
 const OBJECT: &str = "/com/tomsquest/voicy";
 const INTERFACE: &str = "com.tomsquest.voicy.Launcher";
+
+/// How long an app has to come to the front, launch included.
+const TO_FRONT: Duration = Duration::from_secs(5);
+const ASK_AGAIN: Duration = Duration::from_millis(15);
 
 pub struct Switcher {
     kwin: Kwin,
@@ -81,28 +86,63 @@ impl Switcher {
 
     /// `switching`: cycle the app's windows, or launch it; else only raise.
     fn run(&self, desktop_id: &str, class: Option<&str>, switching: bool) -> Result<(), String> {
-        let me = self
-            .kwin
-            .connection()
-            .unique_name()
-            .ok_or("no D-Bus name")?;
-        let wm_class =
-            desktop_entry(desktop_id).and_then(|text| entry_key(&text, "StartupWMClass"));
-        let class = class.or(wm_class.as_deref()).unwrap_or(desktop_id);
-        let script = script(desktop_id, class, me.as_str(), switching);
-        self.kwin.run(desktop_id, &script)
+        let class = wm_class(desktop_id, class);
+        let script = script(desktop_id, &class, self.kwin.me()?, switching);
+        self.kwin.run(&script)
     }
+
+    /// Waits for a window of the app to be in front; an error if none comes:
+    /// keys would go to another app.
+    pub fn wait_for_front(&self, desktop_id: &str, class: Option<&str>) -> Result<(), String> {
+        let class = wm_class(desktop_id, class);
+        let asked = Instant::now();
+        while !self.in_front(desktop_id, &class)? {
+            if asked.elapsed() > TO_FRONT {
+                return Err(format!("not in front after {} s", TO_FRONT.as_secs()));
+            }
+            std::thread::sleep(ASK_AGAIN);
+        }
+        Ok(())
+    }
+
+    fn in_front(&self, desktop_id: &str, class: &str) -> Result<bool, String> {
+        self.kwin.ask(&format!(
+            "[workspace.activeWindow].some((w) => w && {})",
+            is_app(desktop_id, class)
+        ))
+    }
+}
+
+/// The app's window class: `class`, else the desktop file's, else its id.
+fn wm_class(desktop_id: &str, class: Option<&str>) -> String {
+    class
+        .map(String::from)
+        .or_else(|| entry_key(&desktop_entry(desktop_id)?, "StartupWMClass"))
+        .unwrap_or_else(|| desktop_id.into())
+}
+
+/// A string, for JavaScript.
+fn js(text: &str) -> String {
+    serde_json::Value::from(text).to_string()
+}
+
+/// Whether the window `w` is the app's, in JavaScript.
+fn is_app(desktop_id: &str, wm_class: &str) -> String {
+    format!(
+        "(w.desktopFileName === {} || w.resourceClass === {})",
+        js(desktop_id),
+        js(wm_class)
+    )
 }
 
 /// The one-shot KWin script for one app. `voicy` is voicy's D-Bus name.
 /// Without `switching`, it only raises the app's most recent window.
 fn script(desktop_id: &str, wm_class: &str, voicy: &str, switching: bool) -> String {
-    let js = |s: &str| serde_json::Value::from(s).to_string();
-    let (id, class, voicy) = (js(desktop_id), js(wm_class), js(voicy));
+    let (id, voicy, is_app) = (js(desktop_id), js(voicy), is_app(desktop_id, wm_class));
     format!(
         r#"// Bottom to top: the last one is the most recently active.
 const windows = Array.from(workspace.stackingOrder).filter(
-    (w) => w.normalWindow && (w.desktopFileName === {id} || w.resourceClass === {class}),
+    (w) => w.normalWindow && {is_app},
 );
 const switching = {switching};
 if (windows.length === 0) {{
@@ -123,7 +163,7 @@ if (windows.length === 0) {{
 fn launch(desktop_id: &str) -> Result<(), String> {
     // kstart never exits when it finds no such app.
     desktop_file(desktop_id).ok_or("no desktop file")?;
-    sys::spawn(Command::new("kstart").args(["--application", desktop_id]))
+    sys::spawn_quiet(Command::new("kstart").args(["--application", desktop_id]))
 }
 
 /// The app's desktop file, read: [`entry_key`] finds its keys.

@@ -12,13 +12,15 @@ cpal = { version = "0.18", features = ["pulseaudio"] }
 earshot = "2"
 # Writes the diagnostic recordings, and reads the test ones.
 hound = "3.5"
+input-linux = "0.7"
+json5 = "1"
 ksni = { version = "0.3.9", default-features = false, features = ["async-io", "blocking"] }
 libc = "0.2"
 libloading = "0.9"
+schemars = "1"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1"
 signal-hook = { version = "0.4.6", default-features = false, features = ["iterator"] }
-toml = { version = "1.2.3", default-features = false, features = ["std", "serde", "parse"] }
 # zbus 5, as ksni uses it: move to zbus 6 as soon as ksni does (one D-Bus library).
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 

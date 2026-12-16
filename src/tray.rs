@@ -138,7 +138,7 @@ impl Tray {
     }
 
     fn open_config(&self) {
-        if let Err(message) = sys::spawn(Command::new("xdg-open").arg(&self.config)) {
+        if let Err(message) = sys::spawn_quiet(Command::new("xdg-open").arg(&self.config)) {
             eprintln!("opening the config: {message}");
         }
     }

@@ -53,17 +53,19 @@ pub fn run(command: &mut Command) -> Result<(), String> {
     }
 }
 
-/// Starts a command without waiting for it, in its own process group so that
-/// Ctrl+C on voicy spares it. Its output is dropped (kstart's is Qt noise);
-/// a failure is reported when it exits.
-pub fn spawn(command: &mut Command) -> Result<(), String> {
-    let mut child = command
+/// Puts a command in its own process group, so that Ctrl+C on voicy spares it.
+/// Only its errors show.
+pub fn detach(command: &mut Command) -> &mut Command {
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
         .process_group(0)
-        .spawn()
-        .map_err(|e| format!("{command:?}: {e}"))?;
+}
+
+/// Starts a command without waiting for it; a failure is reported when it
+/// exits.
+pub fn spawn(command: &mut Command) -> Result<(), String> {
+    let mut child = command.spawn().map_err(|e| format!("{command:?}: {e}"))?;
     let name = format!("{command:?}");
     // Reaps it, whenever it exits.
     std::thread::spawn(move || match child.wait() {
@@ -71,6 +73,12 @@ pub fn spawn(command: &mut Command) -> Result<(), String> {
         _ => {}
     });
     Ok(())
+}
+
+/// [`spawn`], detached, and without its errors: for the Qt tools, which make
+/// noise there.
+pub fn spawn_quiet(command: &mut Command) -> Result<(), String> {
+    spawn(detach(command).stderr(Stdio::null()))
 }
 
 /// Asks a yes or no question on the terminal; Enter answers `default`, and

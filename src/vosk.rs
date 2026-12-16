@@ -33,9 +33,9 @@ pub struct Decision {
 
 impl Decision {
     /// The command heard, when it is one whatever may be said next.
-    pub fn sure(&self, min_confidence: f64) -> Option<usize> {
+    pub fn sure(&self, min_confidence: impl Fn(usize) -> f64) -> Option<usize> {
         self.command
-            .filter(|_| self.confidence >= min_confidence && !self.unfinished)
+            .filter(|&i| self.confidence >= min_confidence(i) && !self.unfinished)
     }
 }
 

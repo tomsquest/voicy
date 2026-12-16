@@ -1,0 +1,103 @@
+// voicy's config. voicy listens all the time. Say one of a command's triggers,
+// e.g. "go firefox", and it switches to that app, opens a web page, runs a
+// command, or presses keys.
+//
+// Each option is described in schema.json, next to this file: an editor that
+// reads it shows the description, completes, and checks what you write.
+//
+// Edit it with `voicy config`, which checks it and has voicy read it again.
+// Edited otherwise, it applies at the next Listen from the tray icon, or
+// `systemctl --user reload voicy`. A mistake stops voicy from listening, and is
+// reported with its line.
+//
+// Each line of voicy's log (journalctl --user -u voicy -f) ends with what each
+// step took after you stopped speaking, e.g.
+//   mic 43 + silence 48 + decode 7 + notify 0 = 98 ms
+// so that you can tune "listen" and see the difference.
+{
+  "$schema": "./schema.json",
+
+  // Vosk's confidence in each word, from 0 to 1. Under it, voicy only asks
+  // "Switch to ...?". Higher: fewer commands by mistake, more commands missed.
+  "min_confidence": 0.6,
+
+  // How voicy hears a command. Durations are in milliseconds.
+  "listen": {
+    // Empty: the one of the desktop's sound settings. Or a source name, from
+    // `pactl list short sources`. Not a Bluetooth headset's: it would lower its
+    // sound quality.
+    "microphone": "",
+    // The audio comes in blocks this long. Smaller reacts sooner, for more CPU.
+    "buffer_ms": 16,
+    // How many times louder the sound is made before it is decoded.
+    "gain": 2.0,
+    // Obey as soon as the command is heard, often before its last word ends.
+    "while_speaking": true,
+    // The confidence that takes, when it is more than min_confidence.
+    "while_speaking_confidence": 0.9,
+    // Otherwise, obey after this short silence, if the command is sure.
+    "early_silence_ms": 48,
+    // The silence that ends what you say.
+    "end_silence_ms": 300,
+    // Shorter speech is a noise, longer is conversation: not decoded.
+    "min_speech_ms": 200,
+    "max_speech_ms": 2000,
+    // The silence needed before a command, except right after another.
+    "min_gap_ms": 500
+  },
+
+  // What voicy shows on a command, e.g. "Switch to Firefox".
+  "notification": {
+    "enabled": true,
+    // "kde": Plasma's on-screen display, as for the volume. "freedesktop": a
+    // desktop notification, in a corner.
+    "type": "kde",
+    // How long it stays, in milliseconds. At most 1800 for "kde".
+    "duration_ms": 1000
+  },
+
+  "debug": {
+    // Where to record what voicy decodes: your speech, kept until you delete it.
+    // Empty: off. See the README.
+    "record_dir": ""
+  },
+
+  // The commands:
+  // - trigger: the phrases you say, in words of the French model's vocabulary.
+  //   Spell the others with words that sound like them: "go intel li j".
+  // - actions: what voicy does, in order, each one of
+  //   {"switch": "firefox"}                  an app, by its desktop file id
+  //   {"open": "https://github.com"}         a web page
+  //   {"run": "murmure --transcription"}     a shell command
+  //   {"keys": "ctrl+enter"}                 keys, in the window in front
+  //   {"wait_ms": 500}                       a pause before the next
+  // - min_confidence, listen.while_speaking, and notification (enabled, text,
+  //   type, duration_ms): optional, for this command only.
+  //
+  // For example:
+  //   {
+  //     "trigger": ["ferme la fenêtre"],
+  //     // Harmful by mistake: voicy must be sure, and hear the whole phrase.
+  //     "min_confidence": 0.95,
+  //     "listen": { "while_speaking": false },
+  //     "notification": { "text": "Close the window" },
+  //     "actions": [{ "keys": "alt+f4" }]
+  //   }
+  "commands": [
+    { "trigger": ["go claude"], "actions": [{ "switch": "com.anthropic.Claude" }] },
+    { "trigger": ["go copilote"], "actions": [{ "switch": "GitHub Copilot" }] },
+    { "trigger": ["go firefox"], "actions": [{ "switch": "firefox" }] },
+    { "trigger": ["go terminal"], "actions": [{ "switch": "com.mitchellh.ghostty" }] },
+    {
+      // "intellij" isn't in the model's vocabulary: spelled with words that are.
+      "trigger": ["go code", "go intel li j", "go intel i j"],
+      "actions": [{ "switch": "jetbrains-idea" }]
+    },
+    { "trigger": ["go github", "ouvre github"], "actions": [{ "open": "https://github.com" }] },
+    {
+      // "gchat" isn't in the model's vocabulary either.
+      "trigger": ["go g tchat", "go tchat", "go g chatte", "go chatte"],
+      "actions": [{ "open": "https://chat.google.com" }]
+    }
+  ]
+}

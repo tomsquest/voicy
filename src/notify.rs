@@ -13,7 +13,7 @@ use std::time::Duration;
 use zbus::Connection;
 use zbus::zvariant::Value;
 
-use crate::config::{self, Action, Command, Config, NotificationKind};
+use crate::config::{self, Action, Command, Config, Notification, NotificationKind};
 use crate::kwin::Kwin;
 use crate::switch::{desktop_entry, entry_key};
 
@@ -33,60 +33,70 @@ for (const w of workspace.stackingOrder) {
 
 pub struct Notifier {
     bus: Connection,
-    kind: NotificationKind,
-    /// How long a desktop notification stays.
-    duration: Duration,
-    /// Told of each on-screen display, when voicy must close it.
-    closer: Option<mpsc::Sender<()>>,
-    /// Each command's icon, and what it does.
-    shown: Vec<(String, String)>,
+    /// Told when voicy must close each on-screen display; None when Plasma
+    /// does.
+    closer: mpsc::Sender<Option<Duration>>,
+    /// Each command's.
+    shown: Vec<Shown>,
+}
+
+struct Shown {
+    icon: String,
+    /// What the command does.
+    text: String,
+    how: Notification,
 }
 
 impl Notifier {
     /// As the config asks, on `kwin`'s bus; none when notifications are off.
     /// `browser` is the default browser's desktop id, for its icon.
     pub fn new(config: &Config, kwin: &Kwin, browser: Option<&str>) -> Option<Self> {
-        let notification = &config.notification;
-        if !notification.enabled {
+        let shown: Vec<Shown> = config
+            .commands
+            .iter()
+            .map(|command| {
+                let (icon, text) = shown(command, browser);
+                let how = config.notification(command);
+                Shown { icon, text, how }
+            })
+            .collect();
+        if !shown.iter().any(|shown| shown.how.enabled) {
             return None;
         }
         let bus = kwin.connection();
-        let shown = config
-            .commands
-            .iter()
-            .map(|command| shown(command, browser))
-            .collect();
-        let service = match notification.kind {
-            NotificationKind::Kde => PLASMA,
-            NotificationKind::Freedesktop => NOTIFICATIONS,
-        };
-        if !has_owner(bus, service) {
-            eprintln!("warning: nothing owns {service} on D-Bus: notifications may not show");
+        for (kind, service) in [
+            (NotificationKind::Kde, PLASMA),
+            (NotificationKind::Freedesktop, NOTIFICATIONS),
+        ] {
+            let used = shown.iter().any(|s| s.how.enabled && s.how.kind == kind);
+            if used && !has_owner(bus, service) {
+                eprintln!("warning: nothing owns {service} on D-Bus: notifications may not show");
+            }
         }
-        let closes =
-            notification.kind == NotificationKind::Kde && notification.duration < PLASMA_DURATION;
         Some(Self {
             bus: bus.clone(),
-            kind: notification.kind,
-            duration: notification.duration,
-            closer: closes.then(|| closer(kwin.clone(), notification.duration)),
+            closer: closer(kwin.clone()),
             shown,
         })
     }
 
     /// Command `i` is heard. Says what it does, not only the app.
     pub fn done(&self, i: usize) {
-        let (icon, text) = &self.shown[i];
-        self.show(icon, text);
+        let Shown { icon, text, how } = &self.shown[i];
+        self.show(how, icon, text);
     }
 
     /// Command `i` is heard, too unsure.
     pub fn unsure(&self, i: usize) {
-        self.show("dialog-question", &format!("{}?", self.shown[i].1));
+        let Shown { text, how, .. } = &self.shown[i];
+        self.show(how, "dialog-question", &format!("{text}?"));
     }
 
-    fn show(&self, icon: &str, text: &str) {
-        let sent = match self.kind {
+    fn show(&self, how: &Notification, icon: &str, text: &str) {
+        if !how.enabled {
+            return;
+        }
+        let sent = match how.kind {
             NotificationKind::Kde => send(
                 &self.bus,
                 (PLASMA, "/org/kde/osdService"),
@@ -99,7 +109,7 @@ impl Notifier {
                     ("transient", Value::from(true)),
                     ("urgency", Value::from(0_u8)),
                 ]);
-                let timeout = i32::try_from(self.duration.as_millis()).unwrap_or(i32::MAX);
+                let timeout = i32::try_from(how.duration.as_millis()).unwrap_or(i32::MAX);
                 let no_actions: &[&str] = &[];
                 send(
                     &self.bus,
@@ -112,39 +122,44 @@ impl Notifier {
         if let Err(e) = sent {
             eprintln!("notification: {e}");
         }
-        if let Some(closer) = &self.closer {
-            let _ = closer.send(());
+        if how.kind == NotificationKind::Kde {
+            let close = (how.duration < PLASMA_DURATION).then_some(how.duration);
+            let _ = self.closer.send(close);
         }
     }
 }
 
-/// Closes Plasma's on-screen display `duration` after the last one shown, on a
+/// Closes Plasma's on-screen display some time after the last one shown, on a
 /// thread of its own, which ends with the sender.
-fn closer(kwin: Kwin, duration: Duration) -> mpsc::Sender<()> {
+fn closer(kwin: Kwin) -> mpsc::Sender<Option<Duration>> {
     let (tx, shown) = mpsc::channel();
     std::thread::spawn(move || {
-        while shown.recv().is_ok() {
-            loop {
-                match shown.recv_timeout(duration) {
-                    Ok(()) => {} // another one: wait again
-                    Err(RecvTimeoutError::Timeout) => break,
+        while let Ok(mut close) = shown.recv() {
+            // Another one shown meanwhile: wait for that one's time.
+            while let Some(after) = close {
+                match shown.recv_timeout(after) {
+                    Ok(next) => close = next,
+                    Err(RecvTimeoutError::Timeout) => {
+                        if let Err(e) = kwin.run(CLOSE_OSD) {
+                            eprintln!("closing the notification: {e}");
+                        }
+                        break;
+                    }
                     Err(RecvTimeoutError::Disconnected) => return,
                 }
-            }
-            if let Err(e) = kwin.run("close-osd", CLOSE_OSD) {
-                eprintln!("closing the notification: {e}");
             }
         }
     });
     tx
 }
 
-/// A command's icon, and what it does: "Switch to Firefox", with the
-/// desktop file's Name and Icon; "Open github.com", with the browser's icon.
+/// A command's icon, and its text, by default what its first action does:
+/// "Switch to Firefox", with the desktop file's Name and Icon; "Open
+/// github.com", with the browser's icon.
 fn shown(command: &Command, browser: Option<&str>) -> (String, String) {
     let icon =
         |entry: &str, default: &str| entry_key(entry, "Icon").unwrap_or_else(|| default.into());
-    match &command.action {
+    let (icon, text) = match &command.actions[0] {
         Action::Switch { app, .. } => {
             let entry = desktop_entry(app).unwrap_or_default();
             let name = entry_key(&entry, "Name").unwrap_or_else(|| app.clone());
@@ -160,7 +175,14 @@ fn shown(command: &Command, browser: Option<&str>) -> (String, String) {
                 format!("Open {}", site(url)),
             )
         }
-    }
+        Action::Run(command) => {
+            let program = command.split_whitespace().next().unwrap_or_default();
+            ("system-run".into(), format!("Run {program}"))
+        }
+        Action::Keys(chord) => ("input-keyboard".into(), format!("Press {chord}")),
+        Action::Wait(_) => ("chronometer".into(), "Wait".into()),
+    };
+    (icon, command.notification.text.clone().unwrap_or(text))
 }
 
 /// The URL's host, without "www.": "github.com".
@@ -207,8 +229,11 @@ mod tests {
 
     fn command(action: Action) -> Command {
         Command {
-            say: vec!["git hub".into()],
-            action,
+            trigger: vec!["git hub".into()],
+            actions: vec![action],
+            min_confidence: None,
+            listen: config::CommandListen::default(),
+            notification: config::CommandNotification::default(),
         }
     }
 
@@ -238,5 +263,13 @@ mod tests {
                 "Switch to voicy-test-no-such-app".into()
             )
         );
+    }
+
+    #[test]
+    fn a_command_may_have_its_own_text() {
+        let mut command = command(Action::Run("murmure --transcription".into()));
+        assert_eq!(shown(&command, None).1, "Run murmure");
+        command.notification.text = Some("Dictate".into());
+        assert_eq!(shown(&command, None).1, "Dictate");
     }
 }
