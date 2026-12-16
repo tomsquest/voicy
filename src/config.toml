@@ -85,9 +85,8 @@ min_gap_ms = 500
 
 # What voicy shows on a command: the action, e.g. "Switch to Firefox", with
 # the app's icon, or "Open github.com", with the browser's. On a command
-# almost heard, it asks instead: "Switch to Claude?" when it is too unsure
-# (min_confidence), "Which one?" when it heard the prefix but no name it
-# knows.
+# heard too unsure (min_confidence), it asks instead: "Switch to Claude?".
+# The prefix without a name it knows shows nothing.
 [notification]
 # true or false.
 enabled = true

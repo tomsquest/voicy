@@ -80,14 +80,9 @@ impl Notifier {
         self.show(icon, text);
     }
 
-    /// Command `i` is heard, too unsure; or, with none, the prefix then
-    /// something else.
-    pub fn unsure(&self, i: Option<usize>) {
-        let text = match i {
-            Some(i) => format!("{}?", self.shown[i].1),
-            None => "Which one?".into(),
-        };
-        self.show("dialog-question", &text);
+    /// Command `i` is heard, too unsure.
+    pub fn unsure(&self, i: usize) {
+        self.show("dialog-question", &format!("{}?", self.shown[i].1));
     }
 
     fn show(&self, icon: &str, text: &str) {

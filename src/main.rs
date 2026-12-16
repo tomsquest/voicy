@@ -422,19 +422,16 @@ impl Respond<'_> {
         }
     }
 
-    /// Notifies what was heard, and acts if it was a command. Adds the time
-    /// each took to `steps`.
+    /// Notifies the command heard, if any, and acts if it is sure. Adds the
+    /// time each took to `steps`.
     fn to(&self, decision: &vosk::Decision, steps: &mut Steps) -> Outcome<'_> {
         let config = self.config;
         let Some(i) = decision.command else {
-            if config.has_prefix(&decision.heard) {
-                self.notify(steps, |notifier| notifier.unsure(None));
-            }
             return Outcome::Nothing;
         };
         let command = &config.commands[i];
         if decision.confidence < config.min_confidence {
-            self.notify(steps, |notifier| notifier.unsure(Some(i)));
+            self.notify(steps, |notifier| notifier.unsure(i));
             return Outcome::Unsure(command.name());
         }
         self.notify(steps, |notifier| notifier.done(i));
