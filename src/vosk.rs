@@ -5,7 +5,7 @@
 
 use std::ffi::{CStr, CString, c_char, c_float, c_int, c_short, c_void};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::rc::Rc;
 
 use libloading::Library;
@@ -17,8 +17,11 @@ use crate::sys;
 const LIB: &str = "vosk-linux-x86_64-0.3.45";
 const LIB_URL: &str =
     "https://github.com/alphacep/vosk-api/releases/download/v0.3.45/vosk-linux-x86_64-0.3.45.zip";
+// Neither site publishes a hash: these are of the zips as first downloaded.
+const LIB_SHA256: &str = "bbdc8ed85c43979f6443142889770ea95cbfbc56cffb5c5dcd73afa875c5fbb2";
 const MODEL: &str = "vosk-model-small-fr-0.22";
 const MODEL_URL: &str = "https://alphacephei.com/vosk/models/vosk-model-small-fr-0.22.zip";
+const MODEL_SHA256: &str = "cabf6180e177eb9b3a9a9d43a437bd5e549f3a7d09525e5d69a3fed787be12ad";
 
 #[expect(clippy::cast_precision_loss, reason = "16000 is exact in f32")]
 const RATE: c_float = SAMPLE_RATE as c_float;
@@ -64,8 +67,8 @@ impl Model {
     /// Loads them, downloading them on first run.
     pub fn load() -> Result<Rc<Self>, String> {
         let cache = sys::xdg_dir("XDG_CACHE_HOME", ".cache").join("voicy");
-        let lib_path = fetched(&cache, LIB, LIB_URL)?.join("libvosk.so");
-        let model_path = fetched(&cache, MODEL, MODEL_URL)?;
+        let lib_path = fetched(&cache, LIB, LIB_URL, LIB_SHA256)?.join("libvosk.so");
+        let model_path = fetched(&cache, MODEL, MODEL_URL, MODEL_SHA256)?;
         let model_path = model_path.to_str().ok_or("the cache path isn't UTF-8")?;
         let model_path = CString::new(model_path).map_err(|e| e.to_string())?;
 
@@ -358,22 +361,38 @@ unsafe fn sym<T: Copy>(lib: &Library, name: &[u8]) -> Result<T, String> {
         .map_err(|e| format!("libvosk: {e}"))
 }
 
-/// `cache/name`, downloaded and unzipped from `url` if missing. It appears
-/// whole or not at all: an interrupted unzip is redone on the next run.
-fn fetched(cache: &Path, name: &str, url: &str) -> Result<PathBuf, String> {
+/// `cache/name`, downloaded from `url`, checked against `sha256` and unzipped,
+/// if missing. It appears whole or not at all: an interrupted unzip is redone
+/// on the next run. A zip that fails the check stays, and fails the next run
+/// without a download: the service restarts on failure.
+fn fetched(cache: &Path, name: &str, url: &str, sha256: &str) -> Result<PathBuf, String> {
     let dir = cache.join(name);
     if dir.exists() {
         return Ok(dir);
     }
     std::fs::create_dir_all(cache).map_err(sys::at(cache))?;
+    // Threads and processes loading at once (`voicy tune`, the tests) fetch it once.
+    let lock = cache.join(format!("{name}.lock"));
+    let lock = std::fs::File::create(&lock)
+        .and_then(|file| file.lock().map(|()| file))
+        .map_err(sys::at(&lock))?;
+    if dir.exists() {
+        return Ok(dir);
+    }
     let zip = cache.join(format!("{name}.zip"));
-    eprintln!("downloading {url}");
-    sys::run(
-        Command::new("curl")
-            .args(["-fsSL", "-o"])
-            .arg(&zip)
-            .arg(url),
-    )?;
+    if !zip.exists() {
+        // Whole downloads only: a partial one would fail every run.
+        let part = cache.join(format!("{name}.zip.part"));
+        eprintln!("downloading {url}");
+        sys::run(
+            Command::new("curl")
+                .args(["-fsSL", "-o"])
+                .arg(&part)
+                .arg(url),
+        )?;
+        std::fs::rename(&part, &zip).map_err(sys::at(&zip))?;
+    }
+    check_sha256(&zip, sha256)?;
     let unzipped = cache.join(format!("{name}.unzipped"));
     let _ = std::fs::remove_dir_all(&unzipped);
     sys::run(
@@ -386,7 +405,29 @@ fn fetched(cache: &Path, name: &str, url: &str) -> Result<PathBuf, String> {
     std::fs::rename(unzipped.join(name), &dir).map_err(sys::at(&dir))?;
     let _ = std::fs::remove_dir_all(&unzipped);
     let _ = std::fs::remove_file(&zip);
+    drop(lock);
     Ok(dir)
+}
+
+fn check_sha256(file: &Path, expected: &str) -> Result<(), String> {
+    // On stdin: given a path with a \ or a newline, sha256sum escapes its line.
+    let out = Command::new("sha256sum")
+        .stdin(std::fs::File::open(file).map_err(sys::at(file))?)
+        .stderr(Stdio::inherit())
+        .output()
+        .map_err(|e| format!("sha256sum: {e}"))?;
+    if !out.status.success() {
+        return Err(sys::at(file)(format!("sha256sum: {}", out.status)));
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let actual = stdout.split_whitespace().next().unwrap_or_default();
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(sys::at(file)(format!(
+            "sha256 {actual}, expected {expected}: delete it to download it again"
+        )))
+    }
 }
 
 #[cfg(test)]
@@ -485,5 +526,15 @@ mod tests {
     fn the_grammar_ends_with_unk() {
         let grammar = grammar(&phrases()[..1]);
         assert_eq!(grammar.to_str().unwrap(), r#"["go claude","[unk]"]"#);
+    }
+
+    #[test]
+    fn a_download_is_checked_against_its_sha256() {
+        let file = std::env::temp_dir().join(format!("voicy-sha256-{}", std::process::id()));
+        std::fs::write(&file, "abc").unwrap();
+        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert_eq!(check_sha256(&file, abc), Ok(()));
+        assert!(check_sha256(&file, &"0".repeat(64)).is_err());
+        std::fs::remove_file(&file).unwrap();
     }
 }

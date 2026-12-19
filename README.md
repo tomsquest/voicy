@@ -17,7 +17,7 @@ microphone (cpal) -> earshot VAD -> segments -> filter -> Vosk, the config's phr
   48 ms of quiet; or, at the latest, after 0.3 s of silence.
 - **Vosk** (French small model) can only answer one of the config's phrases,
   or `[unk]`. `libvosk` is loaded at run time; it and the model are downloaded
-  into `~/.cache/voicy` on first run (curl and unzip).
+  into `~/.cache/voicy` on first run (curl, sha256sum and unzip).
 - **Switching**: over D-Bus (zbus), voicy loads a one-shot KWin script that
   raises the app's most recent window, or cycles its windows when one is
   already active. With no window, the script calls voicy back, and voicy has
