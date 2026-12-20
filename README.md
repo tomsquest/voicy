@@ -67,6 +67,7 @@ To update, do the same with the new binary. Then:
 ```bash
 voicy                         # help: all the commands
 voicy status                  # does it run?
+voicy doctor                  # what's wrong, and how to fix it
 voicy logs                    # follow its log
 voicy stop                    # or start, restart: the service
 voicy command list            # what you can say

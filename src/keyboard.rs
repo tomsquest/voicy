@@ -123,7 +123,7 @@ impl Keyboard {
                 plugged: Instant::now(),
             })
             .map_err(|e| {
-                format!("/dev/uinput: {e}: \"keys\" needs write access to it (see the README)")
+                format!("/dev/uinput: {e}: \"keys\" needs write access to it (see `voicy doctor`)")
             })
     }
 

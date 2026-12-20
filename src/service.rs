@@ -14,6 +14,7 @@ use crate::paused::Paused;
 use crate::{switch, sys};
 
 const SERVICE: &str = "voicy.service";
+const NOT_INSTALLED: &str = "its service isn't installed: run `voicy install` first";
 
 fn unit(bin: &Path) -> String {
     format!(
@@ -154,37 +155,24 @@ pub fn stop() -> Result<(), String> {
 }
 
 fn control(verb: &str) -> Result<(), String> {
-    check_installed()?;
-    let unit = paths()?.unit;
-    let text = std::fs::read_to_string(&unit).map_err(sys::at(&unit))?;
-    if verb != "stop" && !runs_voicy(&text) {
+    let text = installed_unit()?.ok_or(NOT_INSTALLED)?;
+    if verb != "stop" && binary(&text).is_none() {
         return Err("its service is an older voicy's: run `voicy install` to update it".into());
     }
     systemctl(&[verb, SERVICE])
-}
-
-/// Until 1.5, the unit called voicy without `run`, which now prints the help.
-fn runs_voicy(unit: &str) -> bool {
-    unit.lines()
-        .any(|line| line.starts_with("ExecStart=") && line.trim_end().ends_with(" run"))
 }
 
 fn check_installed() -> Result<(), String> {
     if paths()?.installed() {
         Ok(())
     } else {
-        Err("its service isn't installed: run `voicy install` first".into())
+        Err(NOT_INSTALLED.into())
     }
 }
 
 /// Whether voicy runs, as the service or not, and with which config.
 pub fn status(config: &Path) -> Result<(), String> {
-    let voicy = match switch::listening()? {
-        None => "not running",
-        Some(true) => "listening",
-        Some(false) if Paused::file().get()? => "paused: Resume, in the tray, has it listen again",
-        Some(false) => "not listening: `voicy tune` or `command add` records, or see `voicy logs`",
-    };
+    let (_, voicy) = voicy()?;
     let service = if paths()?.installed() {
         state()?
     } else {
@@ -198,8 +186,45 @@ pub fn status(config: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether voicy runs, as the service or not, and listens; and what it does,
+/// in words.
+pub fn voicy() -> Result<(Option<bool>, &'static str), String> {
+    let listening = switch::listening()?;
+    let words = match listening {
+        None => "not running",
+        Some(true) => "listening",
+        Some(false) if Paused::file().get()? => "paused: Resume, in the tray, has it listen again",
+        Some(false) => "not listening: `voicy tune` or `command add` records, or see `voicy logs`",
+    };
+    Ok((listening, words))
+}
+
+/// The installed service's unit; None if it isn't installed.
+pub fn installed_unit() -> Result<Option<String>, String> {
+    let unit = paths()?.unit;
+    if !unit.exists() {
+        return Ok(None);
+    }
+    std::fs::read_to_string(&unit)
+        .map(Some)
+        .map_err(sys::at(&unit))
+}
+
+/// The voicy a unit runs; None for an older voicy's unit: until 1.5, it called
+/// voicy without `run`, which now prints the help.
+pub fn binary(unit: &str) -> Option<PathBuf> {
+    unit.lines()
+        .find_map(|line| line.strip_prefix("ExecStart="))
+        .and_then(|line| line.trim_end().strip_suffix(" run"))
+        .map(PathBuf::from)
+}
+
+pub fn enabled() -> bool {
+    systemctl(&["--quiet", "is-enabled", SERVICE]).is_ok()
+}
+
 /// The service's state, in systemd's words: active, inactive, failed...
-fn state() -> Result<String, String> {
+pub fn state() -> Result<String, String> {
     let output = systemctl_command(&["is-active", SERVICE])
         .output()
         .map_err(|e| format!("systemctl: {e}"))?;
@@ -322,11 +347,12 @@ mod tests {
     }
 
     #[test]
-    fn an_older_unit_is_told_apart() {
-        assert!(runs_voicy(&unit(Path::new("/home/me/.local/bin/voicy"))));
-        assert!(!runs_voicy(
-            "[Service]\nExecStart=/home/me/.local/bin/voicy\n"
-        ));
+    fn the_binary_is_read_from_the_unit() {
+        let unit = unit(Path::new("/home/me/.local/bin/voicy"));
+        assert_eq!(binary(&unit), Some("/home/me/.local/bin/voicy".into()));
+        assert_eq!(binary("[Service]\n"), None);
+        let older = "[Service]\nExecStart=/home/me/.local/bin/voicy\n";
+        assert_eq!(binary(older), None);
     }
 
     #[test]

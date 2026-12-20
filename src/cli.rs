@@ -32,6 +32,7 @@ The service, which listens in the background:
   start, stop, restart  control the service; to only pause voicy, use its tray
                         icon
   status                say whether voicy runs
+  doctor                check what voicy needs, and say how to fix what's wrong
   logs                  follow the service's log
 
 The config, written on first run:
@@ -94,6 +95,7 @@ pub enum Mode {
     Stop,
     Restart,
     Status,
+    Doctor,
     Logs,
     ConfigPath,
     ConfigShow,
@@ -127,6 +129,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Mode, String> {
         ["stop"] => Ok(Mode::Stop),
         ["restart"] => Ok(Mode::Restart),
         ["status"] => Ok(Mode::Status),
+        ["doctor"] => Ok(Mode::Doctor),
         ["logs"] => Ok(Mode::Logs),
         ["config", "path"] => Ok(Mode::ConfigPath),
         ["config", "show"] => Ok(Mode::ConfigShow),
@@ -173,6 +176,7 @@ mod tests {
         assert_eq!(mode("run"), Ok(Mode::Run));
         assert_eq!(mode("install"), Ok(Mode::Install { yes: false }));
         assert_eq!(mode("uninstall --yes"), Ok(Mode::Uninstall { yes: true }));
+        assert_eq!(mode("doctor"), Ok(Mode::Doctor));
         assert_eq!(mode("config"), Ok(Mode::Help(Topic::Config)));
         assert_eq!(mode("config edit --help"), Ok(Mode::Help(Topic::Config)));
         assert_eq!(mode("config path"), Ok(Mode::ConfigPath));

@@ -3,9 +3,8 @@
 Open ideas, not a plan: the most important first. Delete an item once done or dropped.
 
 1. Missing tests: Microphone: frames from a fake input device, and Pause frees it
-2. `voicy doctor`: check the microphone, libvosk and the model, curl, sha256sum and unzip, the config and its words, KWin, kstart, the notifications, the service
-3. See if some Rust dependencies can be replaced with system one (cf we already use curl, unzip, sha256...)
-4. Rewrite the README
+2. See if some Rust dependencies can be replaced with system one (cf we already use curl, unzip, sha256...)
+3. Rewrite the README
 
 ## Maybe one day
 

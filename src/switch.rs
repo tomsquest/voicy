@@ -248,6 +248,17 @@ pub fn apps() -> Vec<(String, String)> {
     apps
 }
 
+/// The apps whose id or name holds `part`, case ignored.
+pub fn matching<'a>(apps: &'a [(String, String)], part: &str) -> Vec<&'a (String, String)> {
+    let part = part.to_lowercase();
+    apps.iter()
+        .filter(|(id, name)| {
+            !part.is_empty()
+                && (name.to_lowercase().contains(&part) || id.to_lowercase().contains(&part))
+        })
+        .collect()
+}
+
 /// `<id>.desktop`, in the XDG data dirs, the user's first.
 fn desktop_file(desktop_id: &str) -> Option<PathBuf> {
     application_dirs()

@@ -139,15 +139,7 @@ fn ask_app(question: &str) -> Result<String, String> {
     let apps = switch::apps();
     loop {
         let found = until_right(question, |part| {
-            let part = part.to_lowercase();
-            let found: Vec<_> = apps
-                .iter()
-                .filter(|(id, name)| {
-                    !part.is_empty()
-                        && (name.to_lowercase().contains(&part)
-                            || id.to_lowercase().contains(&part))
-                })
-                .collect();
+            let found = switch::matching(&apps, part);
             match found.len() {
                 0 => Err("no such app".into()),
                 1..=15 => Ok(found),

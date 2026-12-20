@@ -129,12 +129,9 @@ impl Notifier {
             return None;
         }
         let bus = kwin.connection();
-        for (kind, service) in [
-            (NotificationKind::Kde, PLASMA),
-            (NotificationKind::Freedesktop, NOTIFICATIONS),
-        ] {
-            let used = shown.iter().any(|s| s.how.enabled && s.how.kind == kind);
-            if used && !has_owner(bus, service).unwrap_or(false) {
+        for kind in [NotificationKind::Kde, NotificationKind::Freedesktop] {
+            let service = service(kind);
+            if config.shows(kind) && !has_owner(bus, service).unwrap_or(false) {
                 eprintln!("warning: nothing owns {service} on D-Bus: notifications may not show");
             }
         }
@@ -248,6 +245,14 @@ fn shown(command: &Command, browser: Option<&str>) -> (String, String) {
 fn site(url: &str) -> &str {
     let host = config::host(url).unwrap_or(url);
     host.strip_prefix("www.").unwrap_or(host)
+}
+
+/// What shows notifications of this kind, on D-Bus.
+pub fn service(kind: NotificationKind) -> &'static str {
+    match kind {
+        NotificationKind::Kde => PLASMA,
+        NotificationKind::Freedesktop => NOTIFICATIONS,
+    }
 }
 
 /// Whether a client owns `name` on the bus.

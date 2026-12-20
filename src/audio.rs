@@ -32,7 +32,7 @@ const GIVE_UP: Duration = Duration::from_secs(2);
 
 /// The stream's last error, unless audio came since.
 #[derive(Default)]
-struct Failure(Mutex<Option<String>>);
+pub struct Failure(Mutex<Option<String>>);
 
 impl Failure {
     /// Logs only the first: cpal may retry in a tight loop.
@@ -48,7 +48,7 @@ impl Failure {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
-    fn get(&self) -> Option<String> {
+    pub fn get(&self) -> Option<String> {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -65,6 +65,8 @@ pub struct Microphone<F> {
     /// How late its audio comes.
     pub lag: Arc<Lag>,
     pub frames: F,
+    /// Its error, before `frames` gives up on it.
+    pub failure: Arc<Failure>,
 }
 
 /// Opens `microphone`, a `PulseAudio` source name, or the default one, asking
@@ -130,7 +132,8 @@ pub fn microphone(
         stream,
         name,
         lag,
-        frames: frames(rx, failure, stop, GIVE_UP),
+        frames: frames(rx, Arc::clone(&failure), stop, GIVE_UP),
+        failure,
     })
 }
 

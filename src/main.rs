@@ -5,6 +5,7 @@ mod add;
 mod audio;
 mod cli;
 mod config;
+mod doctor;
 mod eager;
 mod edit;
 mod jsonc;
@@ -81,6 +82,7 @@ fn main() {
         Mode::Stop => service::stop(),
         Mode::Restart => service::restart(),
         Mode::Status => service::status(&config),
+        Mode::Doctor => doctor::run(&config),
         Mode::Logs => service::logs(),
         Mode::ConfigPath => {
             println!("{}", config.display());
@@ -277,6 +279,7 @@ fn listen(
         name,
         lag,
         mut frames,
+        ..
     } = audio::microphone(
         config.listen.microphone.as_deref(),
         || requests.interrupting(),

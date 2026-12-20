@@ -19,7 +19,7 @@ const LIB_URL: &str =
     "https://github.com/alphacep/vosk-api/releases/download/v0.3.45/vosk-linux-x86_64-0.3.45.zip";
 // Neither site publishes a hash: these are of the zips as first downloaded.
 const LIB_SHA256: &str = "bbdc8ed85c43979f6443142889770ea95cbfbc56cffb5c5dcd73afa875c5fbb2";
-const MODEL: &str = "vosk-model-small-fr-0.22";
+pub const MODEL: &str = "vosk-model-small-fr-0.22";
 const MODEL_URL: &str = "https://alphacephei.com/vosk/models/vosk-model-small-fr-0.22.zip";
 const MODEL_SHA256: &str = "cabf6180e177eb9b3a9a9d43a437bd5e549f3a7d09525e5d69a3fed787be12ad";
 
@@ -66,7 +66,7 @@ pub struct Model {
 impl Model {
     /// Loads them, downloading them on first run.
     pub fn load() -> Result<Rc<Self>, String> {
-        let cache = sys::xdg_dir("XDG_CACHE_HOME", ".cache").join("voicy");
+        let cache = cache();
         let lib_path = fetched(&cache, LIB, LIB_URL, LIB_SHA256)?.join("libvosk.so");
         let model_path = fetched(&cache, MODEL, MODEL_URL, MODEL_SHA256)?;
         let model_path = model_path.to_str().ok_or("the cache path isn't UTF-8")?;
@@ -359,6 +359,24 @@ unsafe fn sym<T: Copy>(lib: &Library, name: &[u8]) -> Result<T, String> {
     unsafe { lib.get::<T>(name) }
         .map(|symbol| *symbol)
         .map_err(|e| format!("libvosk: {e}"))
+}
+
+pub fn cache() -> PathBuf {
+    sys::xdg_dir("XDG_CACHE_HOME", ".cache").join("voicy")
+}
+
+/// What isn't in the cache yet, for [`Model::load`] to fetch: libvosk, the
+/// model, by name; with the zip left there, if any, checked.
+pub fn missing() -> Vec<(&'static str, Option<Result<(), String>>)> {
+    let cache = cache();
+    [(LIB, LIB_SHA256), (MODEL, MODEL_SHA256)]
+        .into_iter()
+        .filter(|(name, _)| !cache.join(name).exists())
+        .map(|(name, sha256)| {
+            let zip = cache.join(format!("{name}.zip"));
+            (name, zip.exists().then(|| check_sha256(&zip, sha256)))
+        })
+        .collect()
 }
 
 /// `cache/name`, downloaded from `url`, checked against `sha256` and unzipped,

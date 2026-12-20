@@ -15,7 +15,7 @@ use crate::keyboard::Chord;
 use crate::sys;
 
 /// Written on first run.
-const DEFAULT: &str = include_str!("config.jsonc");
+pub const DEFAULT: &str = include_str!("config.jsonc");
 
 /// voicy's config: how it listens, and the commands it obeys.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -580,6 +580,14 @@ impl Config {
             kind: own.kind.unwrap_or(general.kind),
             duration: own.duration.unwrap_or(general.duration),
         }
+    }
+
+    /// Whether a command shows notifications of this kind.
+    pub fn shows(&self, kind: NotificationKind) -> bool {
+        self.commands.iter().any(|command| {
+            let how = self.notification(command);
+            how.enabled && how.kind == kind
+        })
     }
 
     /// Every phrase voicy listens for, lower case, and the index of its command.

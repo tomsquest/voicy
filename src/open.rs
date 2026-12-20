@@ -44,7 +44,7 @@ impl Opener {
 
 /// The default browser's desktop file, from `xdg-settings`, else `xdg-mime`:
 /// on Plasma, the first may answer with a command ("!firefox") or fail.
-fn default_browser() -> Option<String> {
+pub fn default_browser() -> Option<String> {
     [
         ["xdg-settings", "get", "default-web-browser"].as_slice(),
         &["xdg-mime", "query", "default", "x-scheme-handler/https"],
