@@ -1,8 +1,8 @@
 # voicy
 
-Say "go claude", switch to Claude. Voicy listens all the time and does what each
-command asks for: switch to an app, open a web page, run a shell command, press
-keys; on KDE Plasma 6.
+Say "go terminal", switch to the terminal. Voicy listens all the time and does
+what each command asks for: switch to an app, open a web page, run a shell
+command, press keys; on KDE Plasma 6.
 
 ```
 microphone (cpal) -> earshot VAD -> segments -> filter -> Vosk, the config's phrases -> KWin
@@ -22,7 +22,7 @@ microphone (cpal) -> earshot VAD -> segments -> filter -> Vosk, the config's phr
   raises the app's most recent window, or cycles its windows when one is
   already active. With no window, the script calls voicy back, and voicy has
   Plasma launch the app (`kstart --application`), in a scope of its own.
-- **Opening**: a command may open a URL instead, "go github": voicy raises
+- **Opening**: a command may open a URL instead, "ouvre wikipédia": voicy raises
   the default browser's most recent window, and `kde-open` opens the page.
 - **Running**: a command may run a shell command, in a systemd scope of its own:
   it outlives voicy.

@@ -1,0 +1,15 @@
+// The phrases said in these recordings, for the tests of the whole pipeline.
+// The other settings are the default config's.
+{
+  "min_confidence": 0.6,
+  "commands": [
+    { "trigger": ["go claude"], "actions": [{ "switch": "com.anthropic.Claude" }] },
+    { "trigger": ["go firefox"], "actions": [{ "switch": "firefox" }] },
+    { "trigger": ["go terminal"], "actions": [{ "switch": "org.kde.konsole" }] },
+    {
+      // "zizi.wav" is heard as the last word of these: no whole phrase.
+      "trigger": ["go code", "go intel li j", "go intel i j"],
+      "actions": [{ "switch": "jetbrains-idea" }]
+    }
+  ]
+}

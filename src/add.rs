@@ -512,13 +512,16 @@ mod tests {
         let action = ("keys", "enter".to_owned());
         let entry = |phrase: &str| entry(phrase, &[phrase.into()], &action, None);
         assert!(added(config, &entry("go dictée")).is_some());
-        assert_eq!(added(config, &entry("go claude")), None, "already there");
+        let there = Config::parse(config).unwrap().commands[0]
+            .first_phrase()
+            .to_owned();
+        assert_eq!(added(config, &entry(&there)), None, "already there");
     }
 
     /// Needs libvosk and the French model, as the tests of the whole pipeline.
     #[test]
     fn a_spelling_is_found_for_a_recorded_phrase() {
-        let mut config = Config::parse(include_str!("config.jsonc")).unwrap();
+        let mut config = replay::recordings_config();
         config
             .commands
             .retain(|command| command.first_phrase() != "go terminal");

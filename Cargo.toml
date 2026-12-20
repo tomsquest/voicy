@@ -2,7 +2,7 @@
 name = "voicy"
 version = "1.6.0"
 edition = "2024"
-description = "Always-on voice app switcher: say \"go claude\", get Claude"
+description = "Always-on voice app switcher: say \"go terminal\", get the terminal"
 publish = false
 
 [dependencies]

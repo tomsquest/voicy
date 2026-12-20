@@ -271,7 +271,7 @@ pub enum NotificationKind {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Command {
-    /// The phrases it answers to, whole: "go claude", "ouvre github". You choose
+    /// The phrases it answers to, whole: "go claude", "ouvre wikipédia". You choose
     /// the words, but a phrase you also say in conversation fires there too: "go
     /// claude" is safer than "claude". Words of the French model's vocabulary
     /// only: voicy warns, when it starts listening, about a phrase it can't
@@ -702,22 +702,25 @@ mod tests {
     #[test]
     fn the_default_config_parses() {
         let config = Config::parse(DEFAULT).unwrap();
-        let phrases = config.phrases();
-        assert!(phrases.contains(&("go code".into(), 4)));
-        assert!(phrases.contains(&("go intel li j".into(), 4)));
+        let actions = |said: &str| {
+            let (_, i) = config
+                .phrases()
+                .into_iter()
+                .find(|(p, _)| p == said)
+                .unwrap();
+            config.commands[i].actions.clone()
+        };
         assert_eq!(
-            config.commands[4].actions,
+            actions("go paramètres"),
             [Action::Switch {
-                app: "jetbrains-idea".into(),
+                app: "systemsettings".into(),
                 class: None
             }]
         );
-        assert!(phrases.contains(&("ouvre github".into(), 5)));
         assert_eq!(
-            config.commands[5].actions,
-            [Action::Open("https://github.com".into())]
+            actions("ouvre wikipédia"),
+            [Action::Open("https://fr.wikipedia.org".into())]
         );
-        assert!(phrases.contains(&("go g chatte".into(), 6)));
         assert_eq!(config.listen.microphone, None);
         assert_eq!(config.debug.record_dir, None);
     }

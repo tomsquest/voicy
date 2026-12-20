@@ -668,18 +668,14 @@ mod tests {
         ("go-claude", "-> ACTION go claude"),
         ("go-firefox", "-> ACTION go firefox"),
         ("go-terminal", "-> ACTION go terminal"),
-        // A name alone, and a word heard as "j": no whole phrase, no action.
-        ("code-alone", "-> no action"),
+        // Talk, and a word heard as "j": no whole phrase, no action.
+        ("quoi", "-> no action"),
         ("zizi", "-> no action"),
     ];
 
     fn recording(name: &str) -> Vec<Frame> {
         let dir = env!("CARGO_MANIFEST_DIR");
         replay::frames(Path::new(&format!("{dir}/tests/recordings/{name}.wav"))).unwrap()
-    }
-
-    fn default_config() -> Config {
-        Config::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src/config.jsonc")).unwrap()
     }
 
     /// Ears that only say what they would do.
@@ -709,12 +705,12 @@ mod tests {
         &recording[recording.iter().position(loud).unwrap() - 4..]
     }
 
-    /// The whole pipeline, VAD to Vosk, on real recordings and the default
-    /// config. Needs libvosk and the French model: the first run downloads
-    /// them into ~/.cache/voicy, as voicy itself does.
+    /// The whole pipeline, VAD to Vosk, on real recordings and their config.
+    /// Needs libvosk and the French model: the first run downloads them into
+    /// ~/.cache/voicy, as voicy itself does.
     #[test]
     fn recordings_ask_for_the_right_commands() {
-        let mut config = default_config();
+        let mut config = replay::recordings_config();
         for while_speaking in [true, false] {
             config.listen.while_speaking = while_speaking;
             let mut ears = ears(&config);
@@ -734,7 +730,7 @@ mod tests {
     /// it is obeyed before that, and only once.
     #[test]
     fn a_command_is_obeyed_before_the_speech_that_follows_it() {
-        let config = default_config();
+        let config = replay::recordings_config();
         let mut ears = ears(&config);
         let (command, speech) = (recording("go-terminal"), recording("go-firefox"));
         let mut frames = command.iter();
@@ -753,7 +749,7 @@ mod tests {
 
     #[test]
     fn a_command_may_follow_another_closely() {
-        let mut config = default_config();
+        let mut config = replay::recordings_config();
         for while_speaking in [true, false] {
             config.listen.while_speaking = while_speaking;
             if !while_speaking {
@@ -774,7 +770,7 @@ mod tests {
 
     #[test]
     fn a_command_may_not_follow_closely_the_talk_after_another() {
-        let config = default_config();
+        let config = replay::recordings_config();
         let mut ears = ears(&config);
         let (talk, command) = (recording("go-firefox"), recording("go-claude"));
         let end = talk.iter().rposition(loud).unwrap();

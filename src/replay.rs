@@ -211,6 +211,12 @@ fn between_silences(samples: &[i16]) -> Vec<Frame> {
     samples.as_chunks::<FRAME>().0.to_vec()
 }
 
+/// The config of the phrases said in tests/recordings.
+#[cfg(test)]
+pub fn recordings_config() -> Config {
+    Config::parse(include_str!("../tests/recordings/config.jsonc")).unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

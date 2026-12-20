@@ -1,5 +1,5 @@
 // voicy's config. voicy listens all the time. Say one of a command's triggers,
-// e.g. "go firefox", and it switches to that app, opens a web page, runs a
+// e.g. "go terminal", and it switches to that app, opens a web page, runs a
 // command, or presses keys.
 //
 // Each option is described in schema.json, next to this file: an editor that
@@ -85,20 +85,9 @@
   //     "actions": [{ "keys": "alt+f4" }]
   //   }
   "commands": [
-    { "trigger": ["go claude"], "actions": [{ "switch": "com.anthropic.Claude" }] },
-    { "trigger": ["go copilote"], "actions": [{ "switch": "GitHub Copilot" }] },
-    { "trigger": ["go firefox"], "actions": [{ "switch": "firefox" }] },
-    { "trigger": ["go terminal"], "actions": [{ "switch": "com.mitchellh.ghostty" }] },
-    {
-      // "intellij" isn't in the model's vocabulary: spelled with words that are.
-      "trigger": ["go code", "go intel li j", "go intel i j"],
-      "actions": [{ "switch": "jetbrains-idea" }]
-    },
-    { "trigger": ["go github", "ouvre github"], "actions": [{ "open": "https://github.com" }] },
-    {
-      // "gchat" isn't in the model's vocabulary either.
-      "trigger": ["go g tchat", "go tchat", "go g chatte", "go chatte"],
-      "actions": [{ "open": "https://chat.google.com" }]
-    }
+    { "trigger": ["go terminal"], "actions": [{ "switch": "org.kde.konsole" }] },
+    { "trigger": ["go fichiers"], "actions": [{ "switch": "org.kde.dolphin" }] },
+    { "trigger": ["go paramètres"], "actions": [{ "switch": "systemsettings" }] },
+    { "trigger": ["ouvre wikipédia"], "actions": [{ "open": "https://fr.wikipedia.org" }] }
   ]
 }
