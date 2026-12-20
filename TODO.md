@@ -15,5 +15,5 @@ Open ideas, not a plan: the most important first. Delete an item once done or dr
 
 ## Waiting for others
 
-- zbus 6, once ksni uses it
+- zbus 6, once a ksni release uses it: ported on ksni's master (iovxw/ksni#48, merged 2026-12-09), but 0.3.9 on crates.io is still on zbus 5. Then move both together, ksni's `async-io` feature included (replaced by zruntime, iovxw/ksni#51)
 - A named `microphone` shows as `cpal-pulseaudio-<pid>` in the volume mixers, and its volume isn't restored: name it "voicy", once cpal can (RustAudio/cpal#1409)
