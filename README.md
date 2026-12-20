@@ -5,9 +5,11 @@ what each command asks for: switch to an app, open a web page, run a shell
 command, press keys; on KDE Plasma 6.
 
 ```
-microphone (cpal) -> earshot VAD -> segments -> filter -> Vosk, the config's phrases -> KWin
+microphone (pw-record) -> earshot VAD -> segments -> filter -> Vosk, the config's phrases -> KWin
 ```
 
+- **pw-record**: PipeWire's own recorder hands voicy the microphone, 16 kHz
+  mono, through a pipe.
 - **earshot**: voice activity detection in pure Rust, 16 ms frames.
 - **Filter**: only speech of 0.2 to 2 s, after at least 0.5 s of silence
   or right after a command, is decoded. Conversation is longer, and is ignored,
@@ -39,7 +41,7 @@ microphone (cpal) -> earshot VAD -> segments -> filter -> Vosk, the config's phr
   from listening, always shows a desktop notification, with the reason.
 
 Each line of the log ends with what each step took after the end of speech,
-e.g. `mic 43 + silence 48 + decode 6 + notify 0 = 97 ms`, with `silence 0` when
+e.g. `silence 48 + decode 6 + notify 0 = 54 ms`, with `silence 0` when
 it was obeyed while you spoke. Another line says what its actions took, once
 done: `go firefox: done | switch 4 = 4 ms`.
 
@@ -201,7 +203,7 @@ it holds other speech.
 ## Develop
 
 Needs [rustup](https://rustup.rs), which installs the Rust version set in
-`rust-toolchain.toml`, the ALSA headers (`libasound2-dev`),
+`rust-toolchain.toml`,
 `dbus-daemon` (a test starts a private bus),
 [just](https://github.com/casey/just) and
 [lefthook](https://github.com/evilmartians/lefthook) (`lefthook install`

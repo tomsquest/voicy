@@ -223,12 +223,7 @@ fn record(config: &Config) -> Result<PathBuf, String> {
         return Err("nothing recorded".into());
     }
     record::create_dir(&dir)?;
-    let audio::Microphone {
-        stream: _stream,
-        name,
-        mut frames,
-        ..
-    } = audio::microphone(
+    let audio::Microphone { name, mut frames } = audio::microphone(
         config.listen.microphone.as_deref(),
         || false,
         config.listen.buffer,
@@ -313,7 +308,7 @@ fn listen(
     while listened < time {
         let frame = frames.next().ok_or("the microphone stopped")??;
         listened += FRAME_DURATION;
-        if done(&frame, ears.hear(&frame, Duration::ZERO)) {
+        if done(&frame, ears.hear(&frame)) {
             break;
         }
     }

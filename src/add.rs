@@ -359,12 +359,7 @@ fn record(config: &Config, phrase: &str) -> Result<Vec<Vec<i16>>, String> {
     let paused = service::suspend()?;
     // Dropped before the service starts again, which needs it.
     let _bus = switch::session_bus()?;
-    let audio::Microphone {
-        stream: _stream,
-        name,
-        mut frames,
-        ..
-    } = audio::microphone(
+    let audio::Microphone { name, mut frames } = audio::microphone(
         config.listen.microphone.as_deref(),
         || paused.interrupted(),
         config.listen.buffer,

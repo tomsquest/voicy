@@ -12,7 +12,7 @@
 //
 // Each line of voicy's log (`voicy logs`) ends with what each
 // step took after you stopped speaking, e.g.
-//   mic 43 + silence 48 + decode 7 + notify 0 = 98 ms
+//   silence 48 + decode 7 + notify 0 = 55 ms
 // so that you can tune "listen" and see the difference.
 {
   "$schema": "./schema.json",

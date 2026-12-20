@@ -49,11 +49,11 @@ pub struct Config {
 pub struct Listen {
     /// The microphone voicy listens on. Empty (default): the one chosen for
     /// voicy in the desktop's sound settings, else the system's default. While
-    /// voicy listens, it shows there among the apps that record, as "`PipeWire`
-    /// ALSA [voicy]". `PipeWire` (`WirePlumber`) remembers the choice on each
-    /// machine, so that several can share this file.
+    /// voicy listens, it shows there among the apps that record, as "voicy".
+    /// `PipeWire` (`WirePlumber`) remembers the choice on each machine, so
+    /// that several can share this file.
     ///
-    /// Or a PulseAudio/PipeWire source name, which wins over the sound
+    /// Or a `PipeWire` source name, which wins over the sound
     /// settings: list them with `pactl list short sources`. voicy waits 10 s
     /// for a name it can't find, then stops, and notifies the list: Resume,
     /// in the tray, tries again. If that microphone goes away while voicy

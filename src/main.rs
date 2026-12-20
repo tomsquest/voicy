@@ -274,13 +274,7 @@ fn listen(
             .inspect_err(|message| eprintln!("warning: not recording: {message}"))
             .ok()
     });
-    let audio::Microphone {
-        stream: _stream,
-        name,
-        lag,
-        mut frames,
-        ..
-    } = audio::microphone(
+    let audio::Microphone { name, mut frames } = audio::microphone(
         config.listen.microphone.as_deref(),
         || requests.interrupting(),
         config.listen.buffer,
@@ -289,7 +283,7 @@ fn listen(
 
     let (listening, cpu_at_start) = (Instant::now(), cpu_time());
     let ended = frames.try_for_each(|frame| {
-        if let Some(heard) = ears.hear(&frame?, lag.get()) {
+        if let Some(heard) = ears.hear(&frame?) {
             println!("{:7.1}s  {}", listening.elapsed().as_secs_f32(), heard.line);
         }
         Ok(())
@@ -364,10 +358,10 @@ impl<'a> Ears<'a> {
         self.obeyed = None;
     }
 
-    /// Takes the next frame, which came `lag` late from the microphone. Responds
-    /// to a command as soon as it is sure of it, to anything else at the end of
-    /// its segment, and returns what it did.
-    fn hear(&mut self, frame: &Frame, lag: Duration) -> Option<Heard> {
+    /// Takes the next frame from the microphone. Responds to a command as soon
+    /// as it is sure of it, to anything else at the end of its segment, and
+    /// returns what it did.
+    fn hear(&mut self, frame: &Frame) -> Option<Heard> {
         if let Some(recorder) = &mut self.recorder {
             recorder.push(frame);
         }
@@ -420,7 +414,6 @@ impl<'a> Ears<'a> {
         };
         // What each step took, after the end of speech.
         let mut steps = Steps::default();
-        steps.add("mic", lag);
         steps.add("silence", silence);
         let deciding = Instant::now();
         let decision = self.vosk.decide(&segment.samples);
@@ -595,7 +588,7 @@ impl Steps {
 }
 
 impl std::fmt::Display for Steps {
-    /// ` | mic 16 + silence 400 + decode 54 = 470 ms`
+    /// ` | silence 400 + decode 54 = 454 ms`
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let ms = |d: Duration| d.as_secs_f64() * 1000.0;
         for (i, (name, took)) in self.0.iter().enumerate() {
@@ -635,7 +628,7 @@ fn single_heap() {
 /// keeps the heap the model used, about 110 MB, otherwise.
 fn release_memory() {
     // SAFETY: malloc_trim only returns free heap pages to the system. glibc's:
-    // Linux builds of voicy link glibc, as cpal needs ALSA.
+    // Linux builds of voicy link glibc: libvosk needs it.
     unsafe {
         libc::malloc_trim(0);
     }
@@ -690,7 +683,7 @@ mod tests {
     ) -> Vec<String> {
         frames
             .into_iter()
-            .filter_map(|frame| ears.hear(frame, Duration::ZERO))
+            .filter_map(|frame| ears.hear(frame))
             .map(|heard| heard.line)
             .collect()
     }
@@ -734,10 +727,7 @@ mod tests {
         let mut ears = ears(&config);
         let (command, speech) = (recording("go-terminal"), recording("go-firefox"));
         let mut frames = command.iter();
-        let line = frames
-            .find_map(|frame| ears.hear(frame, Duration::ZERO))
-            .unwrap()
-            .line;
+        let line = frames.find_map(|frame| ears.hear(frame)).unwrap().line;
         assert!(line.contains("-> ACTION go terminal "), "{line}");
         assert!(frames.len() > 0, "before the end");
         // Straight to the speech, then its trailing silence: the segment ends.

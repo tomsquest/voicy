@@ -372,10 +372,12 @@ fn near<'a>(app: &str, installed: &'a [(String, String)]) -> Vec<&'a str> {
         .collect()
 }
 
-fn tool(report: &mut Report, name: &str, fix: &str) {
-    if !on_path(name) {
+fn tool(report: &mut Report, name: &str, fix: &str) -> bool {
+    let installed = on_path(name);
+    if !installed {
         report.problem(&format!("{name} isn't installed"), fix);
     }
+    installed
 }
 
 /// Whether this user can run `name`, from the PATH.
@@ -398,6 +400,19 @@ fn runnable(file: &Path) -> bool {
 
 /// The microphone opens, and gives audio.
 fn microphone(report: &mut Report, config: Option<&Config>) {
+    let pipewire = "voicy listens with it: install PipeWire's tools";
+    let installed = [
+        tool(report, "pw-record", pipewire),
+        tool(report, "pw-dump", pipewire),
+        tool(
+            report,
+            "stdbuf",
+            "voicy listens through it: install coreutils",
+        ),
+    ];
+    if installed.contains(&false) {
+        return;
+    }
     let Some(config) = config else {
         report.warn("not checked: the config is wrong", "");
         return;
@@ -435,9 +450,7 @@ fn microphone(report: &mut Report, config: Option<&Config>) {
             }
         }
     }
-    if let Some(message) = microphone.failure.get() {
-        report.problem(&format!("{name}: {message}"), settings);
-    } else if frames == 0 {
+    if frames == 0 {
         report.problem(
             &format!("{name}: no audio in {}s", LISTEN.as_secs()),
             settings,

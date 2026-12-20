@@ -1,10 +1,8 @@
 name: Set up voicy's checks
-description: The ALSA headers, the toolchain from rust-toolchain.toml, just, and the caches (cargo, libvosk and the French model).
+description: The toolchain from rust-toolchain.toml, just, and the caches (cargo, libvosk and the French model).
 runs:
   using: composite
   steps:
-    - shell: bash
-      run: sudo apt-get update && sudo apt-get install -y libasound2-dev
     - shell: bash
       run: rustup toolchain install
     - uses: Swatinem/rust-cache@v2

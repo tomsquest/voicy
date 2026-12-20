@@ -4,7 +4,6 @@
 //! or `<time>_said_go-claude` holds that command; any other holds none.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use crate::config::Config;
 use crate::record::slug;
@@ -132,7 +131,7 @@ pub fn replay<'r>(
             .frames
             .iter()
             .chain((0..silence).map(|_| &[0; FRAME]))
-            .filter_map(|frame| ears.hear(frame, Duration::ZERO))
+            .filter_map(|frame| ears.hear(frame))
             .collect();
         let obeyed: Vec<usize> = heard.iter().filter_map(|heard| heard.obeyed).collect();
         let mistakes = Mistakes::new(recording.expected.as_ref().map(|e| e.1), &obeyed);
