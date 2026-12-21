@@ -53,12 +53,18 @@ const RATE: c_float = SAMPLE_RATE as c_float;
 /// How many transcripts of a speech to ask for.
 const ALTERNATIVES: c_int = 10;
 
+/// The grammar's word for any that is in no phrase.
+pub const OTHER_WORD: &str = "[unk]";
+
+#[cfg_attr(test, derive(Default))]
 pub struct Decision {
     /// Index of the command asked for, when Vosk heard exactly one of the phrases.
     pub command: Option<usize>,
+    /// The command of the longest phrase that starts what was heard, or is it.
+    pub starts_with: Option<usize>,
     pub heard: String,
-    /// The lowest word confidence; 1 when no word was heard.
-    pub confidence: f64,
+    /// The lowest word confidence; None when no word was heard.
+    pub confidence: Option<f64>,
     /// Whether what was heard is the start of another command's phrase.
     pub unfinished: bool,
     /// Nothing yet, or the first word of a phrase: a command may follow.
@@ -70,8 +76,17 @@ pub struct Decision {
 impl Decision {
     /// The command heard, when it is one whatever may be said next.
     pub fn sure(&self, min_confidence: impl Fn(usize) -> f64) -> Option<usize> {
-        self.command
-            .filter(|&i| self.confidence >= min_confidence(i) && !self.unfinished)
+        self.confident(min_confidence).filter(|_| !self.unfinished)
+    }
+
+    /// The command heard, with at least its `min_confidence`.
+    pub fn confident(&self, min_confidence: impl Fn(usize) -> f64) -> Option<usize> {
+        (self.command).filter(|&i| self.confidence.is_some_and(|c| c >= min_confidence(i)))
+    }
+
+    /// Whether a word of some phrase was heard.
+    pub fn any_word(&self) -> bool {
+        self.heard.split_whitespace().any(|word| word != OTHER_WORD)
     }
 }
 
@@ -308,13 +323,11 @@ impl Vosk {
         None
     }
 
-    /// Drops the segment being followed.
-    pub fn forget(&mut self) {
-        if self.fed > 0 {
-            // Not vosk_recognizer_reset: it keeps its adaptation to the voice
-            // just dropped.
-            self.decide(&[]);
-        }
+    /// Drops the segment being followed. Returns what it said so far.
+    pub fn forget(&mut self) -> Option<Decision> {
+        // Not vosk_recognizer_reset: it keeps its adaptation to the voice just
+        // dropped.
+        (self.fed > 0).then(|| self.decide(&[]))
     }
 }
 
@@ -393,12 +406,12 @@ fn vocabulary_check(
     (kept, left_out)
 }
 
-/// The phrases, and "[unk]" for anything else, as Vosk's JSON grammar.
+/// The phrases, and [`OTHER_WORD`] for anything else, as Vosk's JSON grammar.
 fn grammar(phrases: &[(String, usize)]) -> CString {
     let grammar: Vec<&str> = phrases
         .iter()
         .map(|(phrase, _)| phrase.as_str())
-        .chain(["[unk]"])
+        .chain([OTHER_WORD])
         .collect();
     // JSON escapes control characters: no NUL byte.
     CString::new(serde_json::Value::from(grammar).to_string()).unwrap_or_default()
@@ -426,6 +439,11 @@ fn decision(json: &str, phrases: &[(String, usize)]) -> Decision {
         .iter()
         .find(|(phrase, _)| *phrase == heard)
         .map(|&(_, command)| command);
+    let starts_with = phrases
+        .iter()
+        .filter(|(phrase, _)| starts_with_words(&heard, phrase))
+        .max_by_key(|(phrase, _)| phrase.len())
+        .map(|&(_, command)| command);
     let unfinished = phrases
         .iter()
         .any(|(phrase, other)| Some(*other) != command && starts_with_words(phrase, &heard));
@@ -439,9 +457,10 @@ fn decision(json: &str, phrases: &[(String, usize)]) -> Decision {
         .into_iter()
         .flatten()
         .filter_map(|word| word["conf"].as_f64())
-        .fold(1.0, f64::min);
+        .reduce(f64::min);
     Decision {
         command,
+        starts_with,
         heard,
         confidence,
         unfinished,
@@ -630,7 +649,7 @@ mod tests {
             &phrases(),
         );
         assert_eq!(d.command, Some(1));
-        assert!((d.confidence - 0.7).abs() < 1e-9);
+        assert_eq!(d.confidence, Some(0.7));
     }
 
     #[test]
@@ -639,6 +658,20 @@ mod tests {
             let d = decision(&format!(r#"{{"text": "{text}"}}"#), &phrases());
             assert!(d.command.is_none(), "{text:?}");
             assert_eq!(d.heard, text);
+        }
+    }
+
+    #[test]
+    fn a_speech_may_start_with_a_command() {
+        let mut phrases = phrases();
+        phrases.push(("go code review".into(), 2));
+        let starts_with =
+            |heard| decision(&format!(r#"{{"text": "{heard}"}}"#), &phrases).starts_with;
+        assert_eq!(starts_with("go claude [unk]"), Some(0));
+        assert_eq!(starts_with("go code"), Some(1));
+        assert_eq!(starts_with("go code review"), Some(2), "the longest");
+        for heard in ["", "go", "[unk] go claude"] {
+            assert_eq!(starts_with(heard), None, "{heard:?}");
         }
     }
 
@@ -680,7 +713,7 @@ mod tests {
     fn garbage_asks_for_nothing() {
         let d = decision("not json", &phrases());
         assert!(d.command.is_none());
-        assert!((d.confidence - 1.0).abs() < 1e-9);
+        assert_eq!(d.confidence, None);
     }
 
     #[test]

@@ -12,6 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::segmenter::{FRAME, Frame, LONGEST, SAMPLE_RATE};
 use crate::sys;
+use crate::vosk::Decision;
 
 /// Audio kept on each side of a segment: about 1 s.
 const CONTEXT_FRAMES: usize = 63;
@@ -52,14 +53,11 @@ impl Recorder {
 
     /// Records `segment`, as it is at the last frame pushed, once the audio
     /// after it came. Returns the file's name.
-    pub fn record(
-        &mut self,
-        segment: &[i16],
-        outcome: &str,
-        heard: &str,
-        confidence: f64,
-    ) -> String {
-        let name = file_name(&local_time(), outcome, heard, confidence);
+    pub fn record(&mut self, segment: &[i16], outcome: &str, decision: &Decision) -> String {
+        let Decision {
+            heard, confidence, ..
+        } = decision;
+        let name = file_name(&local_time(), outcome, heard, *confidence);
         self.window.start(name.clone(), segment);
         name
     }
@@ -161,13 +159,15 @@ pub fn create_dir(dir: &Path) -> Result<(), String> {
 }
 
 /// `20261213-163659.042_action_go-firefox_0.98.wav`: when, what voicy did,
-/// what it heard, and how sure it was. Milliseconds keep names apart.
-fn file_name(time: &str, outcome: &str, heard: &str, confidence: f64) -> String {
+/// what it heard, and how sure it was, if it heard any word. Milliseconds keep
+/// names apart.
+fn file_name(time: &str, outcome: &str, heard: &str, confidence: Option<f64>) -> String {
     let mut words = slug(heard);
     if words.is_empty() {
         words = "nothing".into();
     }
-    format!("{time}_{outcome}_{words}_{confidence:.2}.wav")
+    let confidence = confidence.map_or_default(|c| format!("_{c:.2}"));
+    format!("{time}_{outcome}_{words}{confidence}.wav")
 }
 
 /// A phrase in a file's name: `go-firefox`.
@@ -323,21 +323,21 @@ mod tests {
     fn file_names_say_what_voicy_did() {
         let name = |outcome, heard, confidence| file_name("T", outcome, heard, confidence);
         assert_eq!(
-            name("action", "go firefox", 0.98),
+            name("action", "go firefox", Some(0.98)),
             "T_action_go-firefox_0.98.wav"
         );
-        assert_eq!(name("none", "[unk]", 0.421), "T_none_unk_0.42.wav");
+        assert_eq!(name("none", "[unk]", Some(0.421)), "T_none_unk_0.42.wav");
         assert_eq!(
-            name("unsure", "go [unk] ../x", 0.5),
+            name("unsure", "go [unk] ../x", Some(0.5)),
             "T_unsure_go-unk-x_0.50.wav"
         );
-        assert_eq!(name("none", "", 1.0), "T_none_nothing_1.00.wav");
+        assert_eq!(name("none", "", None), "T_none_nothing.wav");
         assert_eq!(
-            name("none", "passé l'été", 0.7),
+            name("none", "passé l'été", Some(0.7)),
             "T_none_passé-l-été_0.70.wav"
         );
         // Cut at 60 characters, without a dangling dash.
-        let long = name("none", &"a ".repeat(100), 0.7);
+        let long = name("none", &"a ".repeat(100), Some(0.7));
         assert_eq!(long, format!("T_none_{}a_0.70.wav", "a-".repeat(29)));
     }
 
@@ -360,7 +360,12 @@ mod tests {
         for i in 0..100 {
             recorder.push(&frame(i));
         }
-        let name = recorder.record(&segment(90..100), "action", "go code", 0.9);
+        let decision = Decision {
+            heard: "go code".into(),
+            confidence: Some(0.9),
+            ..Decision::default()
+        };
+        let name = recorder.record(&segment(90..100), "action", &decision);
         for i in 100..110 {
             recorder.push(&frame(i));
         }

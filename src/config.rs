@@ -187,8 +187,8 @@ pub struct Debug {
     /// replay a command fired by mistake, and make it a test (see the README).
     ///
     /// WARNING: this records your speech, and keeps it until you delete it: the
-    /// short utterances voicy decodes, which include words of your
-    /// conversations.
+    /// short utterances voicy decodes, or drops though they say a command, which
+    /// include words of your conversations.
     ///
     /// Empty: off. Otherwise an absolute path, or one starting with ~/, e.g.
     /// "~/Dev/voicy/data/segments".

@@ -5,9 +5,9 @@ use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::Steps;
 use crate::config::{self, Action, Config};
 use crate::keyboard::Keyboard;
+use crate::log::{self, Steps};
 use crate::notify::Alerts;
 use crate::open::Opener;
 use crate::switch::Switcher;
@@ -66,12 +66,20 @@ impl Actor {
             let command = &tools.commands[i];
             let mut steps = Steps::default();
             let done = tools.act(&command.actions, &mut steps);
-            let name = command.first_phrase();
             match done {
-                Ok(()) => println!("          {name}: done{steps}"),
-                Err(Unfinished::Stopped(action)) => eprintln!("{name}: stopped before: {action}"),
+                Ok(()) => {
+                    let text = format!("{} | {}", command.what_it_does(), steps.measures("took"));
+                    log::say(&log::about("done", command, text));
+                }
+                Err(Unfinished::Stopped(action)) => {
+                    log::say(&log::about(
+                        "stopped",
+                        command,
+                        format_args!("before: {action}"),
+                    ));
+                }
                 Err(Unfinished::Failed(action, why)) => {
-                    eprintln!("{name}: failed at: {action}");
+                    log::say(&log::about("failed", command, format_args!("at: {action}")));
                     tools.alerts.failed(&action.to_string(), &why);
                 }
             }

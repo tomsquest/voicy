@@ -10,10 +10,10 @@
 // `voicy restart`. A mistake stops voicy from listening: a notification says
 // where it is.
 //
-// Each line of voicy's log (`voicy logs`) ends with what each
-// step took after you stopped speaking, e.g.
-//   silence 48 + decode 7 + notify 0 = 55 ms
-// so that you can tune "listen" and see the difference.
+// voicy's log (`voicy logs`) says what became of each speech, and names the
+// setting that had it ignored, e.g.
+//   unsure      kit terminal: under min_confidence (0.6) | confidence=0.52 ...
+// so that you can tune it and see the difference.
 {
   "$schema": "./schema.json",
 

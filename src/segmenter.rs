@@ -34,7 +34,7 @@ pub enum Moment {
 }
 
 /// The speech so far, or whole at its [`Moment::End`].
-#[cfg_attr(test, derive(Clone))]
+#[derive(Clone)]
 pub struct Segment {
     /// 16 kHz mono, with pre-roll and trailing silence.
     pub samples: Vec<i16>,
@@ -43,6 +43,15 @@ pub struct Segment {
     /// Silence since the previous speech ended, noises left out; `None` before
     /// any, or once it is forgotten.
     pub gap_before: Option<Duration>,
+}
+
+impl Segment {
+    /// The samples up to at least `speech`, pre-roll included, or all of them.
+    pub fn start(&self, speech: Duration) -> &[i16] {
+        // The longest pre-roll: it may have been shorter.
+        let frames = frames(speech) as usize + PREROLL_FRAMES;
+        &self.samples[..self.samples.len().min(frames.saturating_mul(FRAME))]
+    }
 }
 
 /// Hysteresis on the speech probability, frame by frame.
@@ -220,6 +229,21 @@ mod tests {
         // pre-roll, the start frame included, then speech and silence
         let frames = PREROLL_FRAMES + 49 + usize::try_from(END_SILENCE_FRAMES).unwrap();
         assert_eq!(segment.samples.len(), frames * FRAME);
+    }
+
+    #[test]
+    fn the_start_of_a_segment_has_its_preroll_and_the_speech_asked_for() {
+        let mut s = segmenter();
+        feed(&mut s, SILENCE, 100);
+        for _ in 0..50 {
+            s.push(&[1; FRAME], SPEECH);
+        }
+        let segment = feed(&mut s, SILENCE, END_SILENCE_FRAMES).remove(0);
+        let start = segment.start(FRAME_DURATION * 30);
+        let speech = start.iter().filter(|&&sample| sample == 1).count();
+        assert!(speech >= 30 * FRAME, "{} frames", speech / FRAME);
+        assert!(start.len() < segment.samples.len());
+        assert_eq!(segment.start(FRAME_DURATION * 1000), segment.samples);
     }
 
     #[test]

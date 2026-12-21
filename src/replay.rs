@@ -134,12 +134,13 @@ pub fn replay<'r>(
     for recording in recordings {
         // The same result whatever was played before.
         ears.forget();
-        let heard: Vec<Heard> = recording
+        let mut heard: Vec<Heard> = recording
             .frames
             .iter()
             .chain((0..silence).map(|_| &[0; FRAME]))
             .filter_map(|frame| ears.hear(frame))
             .collect();
+        heard.extend(ears.noises_left());
         let obeyed: Vec<usize> = heard.iter().filter_map(|heard| heard.obeyed).collect();
         let mistakes = Mistakes::new(recording.expected.as_ref().map(|e| e.1), &obeyed);
         each(recording, mistakes, &heard);

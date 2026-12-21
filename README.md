@@ -40,10 +40,7 @@ microphone (pw-record) -> earshot VAD -> segments -> filter -> Vosk, the config'
 - **Errors**: an action that fails, or a config or microphone that stops voicy
   from listening, always shows a desktop notification, with the reason.
 
-Each line of the log ends with what each step took after the end of speech,
-e.g. `silence 48 + decode 6 + notify 0 = 54 ms`, with `silence 0` when
-it was obeyed while you spoke. Another line says what its actions took, once
-done: `kit firefox: done | switch 4 = 4 ms`.
+See [Read the log](#read-the-log) for why voicy did something, or didn't.
 
 Live, it uses 2 to 3% of one core while people talk around it, and 140 MB of RAM.
 
@@ -176,7 +173,7 @@ voicy start
 It has you say each phrase three times, then talk for a minute, yourself: no
 video. From these recordings it learns your voice on this microphone, then
 voicy obeys only voices near the ones it learnt: most streams and videos
-saying "kit claude" are ignored (`not your voice` in the log, with how near the
+saying "kit claude" are ignored (`other voice` in the log, with how near the
 voice was to yours, from -1 to 1; under 0.3, ignored). It isn't a lock: a
 command is too short to tell every voice from yours, and someone close to the
 microphone may be obeyed. Run it once per microphone: a voice sounds different
@@ -204,22 +201,63 @@ and prints each mistake: after a change of phrase, say.
 Both read what a recording holds from its name: `<time>_said_kit-claude.wav`,
 or `<time>_action_kit-claude_...wav`, holds "kit claude"; any other, no command.
 
+## Read the log
+
+`voicy logs` follows it. Each speech makes one line: what became of it; the
+command it said, if any; why, naming the setting. After the last ` | `, the
+measures, as `name=value`.
+
+```
+ok          kit claude: switch to com.anthropic.Claude | confidence=1.00 voice=0.42 speech=496ms level=-19dB response=52ms decode=52ms
+done        kit claude: switch to com.anthropic.Claude | took=5ms switch=5ms
+no match    heard nothing | speech=448ms level=-31dB noises=2 longest_noise=48ms
+dropped     kit claude: too close, 416 ms after other speech, under min_gap_ms (500) | confidence=1.00 voice=0.47 speech=640ms level=-18dB
+```
+
+| Line | The speech | If you did say a command |
+| --- | --- | --- |
+| `ok` | said a command | |
+| `unsure` | said one, but not surely enough: voicy only asks | lower `min_confidence`, or raise `gain` |
+| `other voice` | said one, in a voice too far from yours | `voicy learn`, on this microphone |
+| `dropped` | seems to say one, but too close to other speech, or too long | lower `min_gap_ms`, or raise `max_speech_ms` |
+| `no match` | says no whole command, or nothing voicy knows | see what it heard; try another phrase, or `gain` |
+| `too close`, `too long` | was in a conversation, and said no command | |
+
+- `confidence`: of the word heard the least surely, from 0 to 1.
+- `voice`: how near the voice was to yours, from -1 to 1.
+- `speech`: how long it was. `level`: how loud its loudest moment, 0 being the
+  most a microphone gives. Far under your usual commands, it came from far away,
+  or the microphone's volume is low.
+- `response`: what obeying took after you stopped speaking, then each step of it.
+  No `silence` among them: voicy obeyed while you spoke. `done`, `failed` and
+  `stopped` then say how the actions went.
+- `noises`: the sounds just before, shorter than `min_speech_ms`, counted rather
+  than logged one by one.
+- `saved`: the recording's name, with `record_dir`.
+
+To list your commands ignored for their voice, say:
+`journalctl --user -u voicy | grep "other voice"`.
+
+When voicy starts to listen, the log says the settings in effect; when it stops,
+how many speeches ended each way.
+
 ## Replay a false positive
 
 To find out why a command fired by mistake, record what voicy decodes: in the
 config, set `record_dir` in `debug`, e.g. `"~/Dev/voicy/data/segments"`.
-Each segment voicy decodes is then saved as a WAV, with about 1 s before and
+Each speech voicy decodes, and each command it drops as too close to other
+speech, is then saved as a WAV, with about 1 s before and
 after it, named after what voicy did:
-`20261213-163659.042_action_kit-firefox_0.98.wav`. The log line gives the name. It
+`20261213-163659.042_action_kit-firefox_0.98.wav`. The log line ends with `saved=` and the name. It
 records your speech: turn it off once done.
 
 For `voicy replay` and `voicy learn`, rename the recordings voicy got wrong:
-`action` to `none` for a command nobody said, `none_...` to `said_kit-claude` for
-one it missed.
+`action` to `none` for a command nobody said; `none_...`, `unsure_...`,
+`other-voice_...` or `dropped_...` to `said_kit-claude` for one it missed.
 
 To make a false positive a regression test, copy its WAV into
 `tests/recordings/`, and add it to `RECORDINGS` in `src/main.rs`, with
-`"-> no action"`. The test expects one segment per file: cut the context if
+`"no match "`. The test expects one segment per file: cut the context if
 it holds other speech.
 
 ## Develop

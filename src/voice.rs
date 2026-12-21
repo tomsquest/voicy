@@ -10,7 +10,7 @@ use crate::sys;
 use crate::vosk::{Decision, Vosk};
 
 /// The least similarity, from -1 to 1, to a voice learnt, of a voice obeyed.
-const MIN_SIMILARITY: f32 = 0.3;
+pub const MIN_SIMILARITY: f32 = 0.3;
 
 /// The voice learnt on one microphone: it differs from one to the other.
 #[derive(Clone, Serialize, Deserialize)]
@@ -19,6 +19,27 @@ struct Learnt {
     microphone: String,
     /// Of length 1.
     print: Vec<f32>,
+}
+
+/// Whose voice it was.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Voice {
+    /// None was learnt, or it doesn't matter.
+    Unchecked,
+    /// Too little speech to tell.
+    Unknown,
+    /// How near it was to the nearest one learnt, from -1 to 1.
+    Near(f32),
+}
+
+impl Voice {
+    pub fn obeyed(self) -> bool {
+        match self {
+            Self::Unchecked => true,
+            Self::Unknown => false,
+            Self::Near(similarity) => similarity >= MIN_SIMILARITY,
+        }
+    }
 }
 
 /// The user's voices, as learnt.
@@ -93,12 +114,20 @@ impl Voices {
         Self(speeches.iter().map(learnt).collect())
     }
 
-    /// How near the voice in `decision`, which `vosk` made on `samples`, is to
-    /// the nearest one learnt; -1 if Vosk heard no words in them.
-    pub fn nearest(&self, decision: &Decision, samples: &[i16], vosk: &mut Vosk) -> f32 {
+    /// The voice in `decision`, which `vosk` made on `samples`.
+    pub fn whose(&self, decision: &Decision, samples: &[i16], vosk: &mut Vosk) -> Voice {
         match &decision.print {
-            Some(print) => self.similarity(print),
-            None => (vosk.print_repeated(samples)).map_or(-1.0, |print| self.similarity(&print)),
+            None if !self.is_empty() => self.near(vosk.print_repeated(samples).as_deref()),
+            print => self.near(print.as_deref()),
+        }
+    }
+
+    /// The voice of this print, if any.
+    pub fn near(&self, print: Option<&[f32]>) -> Voice {
+        match print {
+            _ if self.is_empty() => Voice::Unchecked,
+            Some(print) => Voice::Near(self.similarity(print)),
+            None => Voice::Unknown,
         }
     }
 
@@ -119,11 +148,6 @@ pub fn print(vosk: &mut Vosk, samples: &[i16]) -> Option<Vec<f32>> {
     print.or_else(|| vosk.print_repeated(samples))
 }
 
-/// Whether a voice this near the user's is obeyed; None when none was learnt.
-pub fn obeyed(similarity: Option<f32>) -> bool {
-    similarity.is_none_or(|similarity| similarity >= MIN_SIMILARITY)
-}
-
 /// `v` of length 1, unless null.
 fn unit(v: &[f32]) -> Vec<f32> {
     let length = v.iter().map(|x| x * x).sum::<f32>().sqrt();
@@ -139,11 +163,11 @@ mod tests {
 
     #[test]
     fn only_a_voice_near_enough_is_obeyed() {
-        assert!(obeyed(None), "no voice learnt");
-        assert!(obeyed(Some(1.0)));
-        assert!(obeyed(Some(MIN_SIMILARITY)));
-        assert!(!obeyed(Some(MIN_SIMILARITY - 0.01)));
-        assert!(!obeyed(Some(-1.0)), "no print");
+        assert!(Voice::Unchecked.obeyed());
+        assert!(!Voice::Unknown.obeyed());
+        assert!(Voice::Near(1.0).obeyed());
+        assert!(Voice::Near(MIN_SIMILARITY).obeyed());
+        assert!(!Voice::Near(MIN_SIMILARITY - 0.01).obeyed());
     }
 
     /// Learning again takes the user minutes: a new version must not ask for it.

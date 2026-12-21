@@ -394,7 +394,7 @@ fn said(
     listen(frames, ears, TAKE + AFTER, |frame, heard| {
         samples.extend_from_slice(frame);
         if let Some(heard) = heard {
-            spoke |= heard.decoded;
+            spoke |= heard.kept;
             obeyed |= heard.obeyed == Some(command);
         }
         listened += FRAME_DURATION;
