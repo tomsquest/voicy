@@ -74,7 +74,7 @@ pub fn install(yes: bool) -> Result<(), String> {
          - enable it, and start voicy now",
         paths.unit.display()
     );
-    if !confirmed(yes)? {
+    if !confirmed(yes, true)? {
         return Ok(());
     }
     if copy {
@@ -110,7 +110,7 @@ pub fn uninstall(yes: bool) -> Result<(), String> {
         paths.unit.display(),
         paths.bin.display()
     );
-    if !confirmed(yes)? {
+    if !confirmed(yes, false)? {
         return Ok(());
     }
     systemctl(&["disable", "--now", SERVICE])?;
@@ -123,8 +123,9 @@ pub fn uninstall(yes: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn confirmed(yes: bool) -> Result<bool, String> {
-    let confirmed = yes || sys::ask("Go on?", false)?;
+/// `default` is what Enter answers.
+fn confirmed(yes: bool, default: bool) -> Result<bool, String> {
+    let confirmed = yes || sys::ask("Go on?", default)?;
     if !confirmed {
         println!("Nothing done.");
     }
