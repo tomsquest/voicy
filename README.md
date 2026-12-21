@@ -84,8 +84,9 @@ The first run downloads libvosk and the French model (about 50 MB) into
 ## Models backup
 
 The [models-2026-12](https://github.com/tomsquest/voicy/releases/tag/models-2026-12)
-release keeps copies of libvosk and of four models, the one voicy uses included,
-in case Vosk's site goes away; voicy doesn't download from it.
+release keeps copies of libvosk and of five models, the two voicy uses included:
+voicy downloads from it when their site fails. While this repository is private,
+that needs [gh](https://cli.github.com), logged in.
 
 ## Run
 

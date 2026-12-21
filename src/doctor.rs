@@ -151,7 +151,7 @@ fn model(report: &mut Report) -> Option<Rc<vosk::Model>> {
                 let secs = started.elapsed().as_secs_f32();
                 report.ok(&format!(
                     "libvosk and {}, loaded in {secs:.1}s",
-                    vosk::MODEL
+                    vosk::MODEL.name
                 ));
                 Some(model)
             }
@@ -580,15 +580,16 @@ mod tests {
 
     #[test]
     fn only_what_this_user_may_run_is_runnable() {
-        use std::os::unix::fs::PermissionsExt as _;
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
         let file = std::env::temp_dir().join(format!("voicy-runnable-{}", std::process::id()));
         std::fs::write(&file, "#!/bin/sh\n").unwrap();
         let mode = |mode| std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode));
         mode(0o755).unwrap();
         assert!(runnable(&file));
-        // Others may run it, not its owner.
+        // Others may run it, not its owner; but root, as in a cloud session, may.
         mode(0o655).unwrap();
-        assert!(!runnable(&file));
+        let root = file.metadata().unwrap().uid() == 0;
+        assert_eq!(runnable(&file), root);
         std::fs::remove_file(&file).unwrap();
         assert!(!runnable(&std::env::temp_dir()), "a directory");
     }

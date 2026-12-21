@@ -1,5 +1,5 @@
 name: Set up voicy's checks
-description: The toolchain from rust-toolchain.toml, just, and the caches (cargo, libvosk and the French model).
+description: The toolchain from rust-toolchain.toml, just, and the caches (cargo, libvosk and the models).
 runs:
   using: composite
   steps:
@@ -13,4 +13,4 @@ runs:
     - uses: actions/cache@v6
       with:
         path: ~/.cache/voicy
-        key: voicy-vosk-0.3.45-small-fr-0.22
+        key: voicy-vosk-0.3.45-small-fr-0.22-spk-0.4

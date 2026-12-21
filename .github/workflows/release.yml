@@ -27,6 +27,9 @@ jobs:
           fi
       - uses: ./.github/actions/setup
       - run: just check
+        env:
+          # For the models' backup, in a release of this private repository.
+          GH_TOKEN: ${{ github.token }}
       - run: cargo build --release
       - name: Publish
         env:

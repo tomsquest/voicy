@@ -10,7 +10,6 @@ Open ideas, not a plan: the most important first. Delete an item once done or dr
 
 - Support other languages than French
 - Support other platform that KDE
-- Download from the models release when Vosk's site fails
 - `only_in`: a command obeyed only when a given app is in front ("layout split" in the terminal)
 - Go to a page already open ("go github", "go chat"), rather than open it again: raise its window, and its tab in the browser. KWin sees windows, not tabs: needs a browser extension, or a web app installed in a window of its own
 

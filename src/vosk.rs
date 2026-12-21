@@ -15,17 +15,32 @@ use crate::config::starts_with_words;
 use crate::segmenter::SAMPLE_RATE;
 use crate::sys;
 
-const LIB: &str = "vosk-linux-x86_64-0.3.45";
-const LIB_URL: &str =
-    "https://github.com/alphacep/vosk-api/releases/download/v0.3.45/vosk-linux-x86_64-0.3.45.zip";
-// Neither site publishes a hash: these are of the zips as first downloaded.
-const LIB_SHA256: &str = "bbdc8ed85c43979f6443142889770ea95cbfbc56cffb5c5dcd73afa875c5fbb2";
-pub const MODEL: &str = "vosk-model-small-fr-0.22";
-const MODEL_URL: &str = "https://alphacephei.com/vosk/models/vosk-model-small-fr-0.22.zip";
-const MODEL_SHA256: &str = "cabf6180e177eb9b3a9a9d43a437bd5e549f3a7d09525e5d69a3fed787be12ad";
-const SPEAKER: &str = "vosk-model-spk-0.4";
-const SPEAKER_URL: &str = "https://alphacephei.com/vosk/models/vosk-model-spk-0.4.zip";
-const SPEAKER_SHA256: &str = "a74d8f51144484813e16af689bb0f916b7a111e2347f467c4933c1166097b5a7";
+/// `name.zip`, which holds a directory of the same name.
+pub struct Download {
+    pub name: &'static str,
+    /// The zip's URL, less its name.
+    site: &'static str,
+    /// The sites publish none: these are of the zips as first downloaded.
+    sha256: &'static str,
+}
+
+const LIB: Download = Download {
+    name: "vosk-linux-x86_64-0.3.45",
+    site: "https://github.com/alphacep/vosk-api/releases/download/v0.3.45",
+    sha256: "bbdc8ed85c43979f6443142889770ea95cbfbc56cffb5c5dcd73afa875c5fbb2",
+};
+pub const MODEL: Download = Download {
+    name: "vosk-model-small-fr-0.22",
+    site: "https://alphacephei.com/vosk/models",
+    sha256: "cabf6180e177eb9b3a9a9d43a437bd5e549f3a7d09525e5d69a3fed787be12ad",
+};
+const SPEAKER: Download = Download {
+    name: "vosk-model-spk-0.4",
+    site: "https://alphacephei.com/vosk/models",
+    sha256: "a74d8f51144484813e16af689bb0f916b7a111e2347f467c4933c1166097b5a7",
+};
+/// voicy's release that keeps a copy of each, for when a site fails.
+const BACKUP: &str = "models-2026-12";
 /// Vosk prints no voice from a short speech: one is repeated up to this, a
 /// second. Half of it is too short for some.
 const PRINTED: usize = SAMPLE_RATE as usize;
@@ -79,8 +94,8 @@ impl Model {
     /// Loads them, downloading them on first run.
     pub fn load() -> Result<Rc<Self>, String> {
         let cache = cache();
-        let lib_path = fetched(&cache, LIB, LIB_URL, LIB_SHA256)?.join("libvosk.so");
-        let model_path = fetched(&cache, MODEL, MODEL_URL, MODEL_SHA256)?;
+        let lib_path = fetched(&cache, &LIB)?.join("libvosk.so");
+        let model_path = fetched(&cache, &MODEL)?;
         let model_path = c_path(&model_path)?;
 
         // SAFETY: libvosk is the pinned release, whose vosk_api.h declares these
@@ -314,7 +329,7 @@ struct SpeakerModel {
 
 impl SpeakerModel {
     fn load(model: &Rc<Model>) -> Result<Self, String> {
-        let path = c_path(&fetched(&cache(), SPEAKER, SPEAKER_URL, SPEAKER_SHA256)?)?;
+        let path = c_path(&fetched(&cache(), &SPEAKER)?)?;
         // SAFETY: vosk_api.h declares these functions with these signatures;
         // the path is a C string, and the speaker model is checked before use.
         unsafe {
@@ -459,21 +474,25 @@ pub fn cache() -> PathBuf {
 /// model, by name; with the zip left there, if any, checked.
 pub fn missing() -> Vec<(&'static str, Option<Result<(), String>>)> {
     let cache = cache();
-    [(LIB, LIB_SHA256), (MODEL, MODEL_SHA256)]
+    [LIB, MODEL]
         .into_iter()
-        .filter(|(name, _)| !cache.join(name).exists())
-        .map(|(name, sha256)| {
+        .filter(|download| !cache.join(download.name).exists())
+        .map(|Download { name, sha256, .. }| {
             let zip = cache.join(format!("{name}.zip"));
-            (name, zip.exists().then(|| check_sha256(&zip, sha256)))
+            (
+                name,
+                zip.exists().then(|| check_sha256(&zip, sha256).flatten()),
+            )
         })
         .collect()
 }
 
-/// `cache/name`, downloaded from `url`, checked against `sha256` and unzipped,
-/// if missing. It appears whole or not at all: an interrupted unzip is redone
-/// on the next run. A zip that fails the check stays, and fails the next run
-/// without a download: the service restarts on failure.
-fn fetched(cache: &Path, name: &str, url: &str, sha256: &str) -> Result<PathBuf, String> {
+/// Its directory in `cache`: downloaded, checked and unzipped, if missing. It
+/// appears whole or not at all: an interrupted unzip is redone on the next
+/// run. A zip that fails the check stays, so that the next run doesn't download
+/// it again from the same site: the service restarts on failure.
+fn fetched(cache: &Path, download: &Download) -> Result<PathBuf, String> {
+    let name = download.name;
     let dir = cache.join(name);
     if dir.exists() {
         return Ok(dir);
@@ -489,18 +508,11 @@ fn fetched(cache: &Path, name: &str, url: &str, sha256: &str) -> Result<PathBuf,
     }
     let zip = cache.join(format!("{name}.zip"));
     if !zip.exists() {
-        // Whole downloads only: a partial one would fail every run.
-        let part = cache.join(format!("{name}.zip.part"));
-        eprintln!("downloading {url}");
-        sys::run(
-            Command::new("curl")
-                .args(["-fsSL", "-o"])
-                .arg(&part)
-                .arg(url),
-        )?;
-        std::fs::rename(&part, &zip).map_err(sys::at(&zip))?;
+        fetch(&zip, download.sha256, download.sources())?;
+    } else if let Err(wrong) = check_sha256(&zip, download.sha256)? {
+        let backups = download.sources().into_iter().skip(1);
+        fetch(&zip, download.sha256, backups).map_err(|e| format!("{wrong}; {e}"))?;
     }
-    check_sha256(&zip, sha256)?;
     let unzipped = cache.join(format!("{name}.unzipped"));
     let _ = std::fs::remove_dir_all(&unzipped);
     sys::run(
@@ -517,7 +529,67 @@ fn fetched(cache: &Path, name: &str, url: &str, sha256: &str) -> Result<PathBuf,
     Ok(dir)
 }
 
-fn check_sha256(file: &Path, expected: &str) -> Result<(), String> {
+impl Download {
+    /// Commands that print the zip: from its site, then from the backups.
+    fn sources(&self) -> [Command; 3] {
+        let name = self.name;
+        let curl = |site: &str| {
+            let mut curl = Command::new("curl");
+            curl.args(["-fsSL", "--connect-timeout", "10", "--speed-time", "30"]);
+            curl.arg(format!("{site}/{name}.zip"));
+            curl
+        };
+        // While the repository is private, only an authenticated gh reads its
+        // releases. Not by `gh release`: it needs GraphQL, which Claude Code's
+        // cloud sessions refuse. To delete once the repository is public.
+        let mut gh = Command::new("sh");
+        gh.arg("-c").arg(format!(
+            "releases=repos/tomsquest/voicy/releases
+            id=$(gh api $releases/tags/{BACKUP} --jq '.assets[] | select(.name == \"{name}.zip\").id') &&
+            gh api $releases/assets/$id -H 'Accept: application/octet-stream'"
+        ));
+        [
+            curl(self.site),
+            curl(&format!(
+                "https://github.com/tomsquest/voicy/releases/download/{BACKUP}"
+            )),
+            gh,
+        ]
+    }
+}
+
+/// Writes to `zip` what the first of `sources` with the right zip prints.
+fn fetch(
+    zip: &Path,
+    sha256: &str,
+    sources: impl IntoIterator<Item = Command>,
+) -> Result<(), String> {
+    // Whole downloads only: a partial one would fail every run.
+    let part = zip.with_extension("zip.part");
+    let mut errors = vec![];
+    for mut source in sources {
+        // Shown to the user: the log has the whole command.
+        let program = source.get_program().display().to_string();
+        eprintln!("downloading {}: {source:?}", zip.display());
+        let printed = std::fs::File::create(&part)
+            .map_err(sys::at(&part))
+            .and_then(|file| sys::wait(source.stdout(file)))
+            .and_then(|()| std::fs::rename(&part, zip).map_err(sys::at(zip)));
+        let checked = match printed {
+            Ok(()) => check_sha256(zip, sha256)?,
+            failed => failed,
+        };
+        match checked {
+            Ok(()) => return Ok(()),
+            Err(e) => errors.push(format!("{program}: {e}")),
+        }
+    }
+    Err(format!("no download worked: {}", errors.join("; ")))
+}
+
+/// Whether the file is the one expected; the outer error when it can't be told:
+/// downloading it again wouldn't help.
+fn check_sha256(file: &Path, expected: &str) -> Result<Result<(), String>, String> {
     // On stdin: given a path with a \ or a newline, sha256sum escapes its line.
     let out = Command::new("sha256sum")
         .stdin(std::fs::File::open(file).map_err(sys::at(file))?)
@@ -529,13 +601,13 @@ fn check_sha256(file: &Path, expected: &str) -> Result<(), String> {
     }
     let stdout = String::from_utf8_lossy(&out.stdout);
     let actual = stdout.split_whitespace().next().unwrap_or_default();
-    if actual == expected {
+    Ok(if actual == expected {
         Ok(())
     } else {
         Err(sys::at(file)(format!(
             "sha256 {actual}, expected {expected}: delete it to download it again"
         )))
-    }
+    })
 }
 
 #[cfg(test)]
@@ -636,13 +708,41 @@ mod tests {
         assert_eq!(grammar.to_str().unwrap(), r#"["go claude","[unk]"]"#);
     }
 
+    /// The sha256 of "abc".
+    const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+    #[test]
+    fn a_zip_comes_from_the_first_source_that_has_it() {
+        let zip = std::env::temp_dir().join(format!("voicy-fetch-{}.zip", std::process::id()));
+        let fetch = |scripts: &[&str]| {
+            let sources = scripts.iter().map(|script| {
+                let mut sh = Command::new("sh");
+                sh.args(["-c", script]);
+                sh
+            });
+            fetch(&zip, ABC, sources)
+        };
+        let (fails, wrong, right) = ("printf ab; exit 1", "printf parked", "printf abc");
+
+        assert!(fetch(&[fails]).is_err());
+        assert!(!zip.exists(), "no partial zip");
+        assert_eq!(fetch(&[fails, wrong, right, wrong]), Ok(()));
+        assert_eq!(std::fs::read_to_string(&zip).unwrap(), "abc");
+        let error = fetch(&[wrong, fails]).unwrap_err();
+        assert!(error.contains("expected"), "{error}");
+        assert!(error.contains("exit status: 1"), "{error}");
+
+        std::fs::remove_file(&zip).unwrap();
+        std::fs::remove_file(zip.with_extension("zip.part")).unwrap();
+    }
+
     #[test]
     fn a_download_is_checked_against_its_sha256() {
         let file = std::env::temp_dir().join(format!("voicy-sha256-{}", std::process::id()));
         std::fs::write(&file, "abc").unwrap();
-        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-        assert_eq!(check_sha256(&file, abc), Ok(()));
-        assert!(check_sha256(&file, &"0".repeat(64)).is_err());
+        assert_eq!(check_sha256(&file, ABC), Ok(Ok(())));
+        assert!(check_sha256(&file, &"0".repeat(64)).unwrap().is_err());
         std::fs::remove_file(&file).unwrap();
+        assert!(check_sha256(&file, ABC).is_err(), "it can't be told");
     }
 }
