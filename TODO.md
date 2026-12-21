@@ -5,7 +5,6 @@ Open ideas, not a plan: the most important first. Delete an item once done or dr
 1. Rewrite the README
 2. More useful logs: say what happened, not what Vosk returned. `(heard "", conf 1.00)` means that no word of any command was heard, and its confidence means nothing: `heard nothing` would do. Look at the other lines the same way (noises "too short", most of the log; the steps' times)
 3. Review the end-to-end tests, from the voice to the action: are there any that go all the way, on the user's own voice, enough of them, and good enough? What do they leave uncovered? Passing should mean that voicy works well with this microphone and this config
-4. The config's example is in French ("ferme la fenêtre"): put it in English, in words that the French model knows
 
 ## Maybe one day
 
