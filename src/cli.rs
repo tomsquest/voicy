@@ -20,7 +20,7 @@ fn all() -> String {
 usage: voicy <command>
 
 Listens to the microphone, and does what each command asks for, on KDE Plasma 6:
-\"go terminal\" switches to Konsole. A command may also open a web page, run a
+\"kit terminal\" switches to Konsole. A command may also open a web page, run a
 shell command, or press keys.
 
   run                   listen from this terminal, until Ctrl+C

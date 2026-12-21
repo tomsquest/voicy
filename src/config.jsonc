@@ -1,5 +1,5 @@
 // voicy's config. voicy listens all the time. Say one of a command's triggers,
-// e.g. "go terminal", and it switches to that app, opens a web page, runs a
+// e.g. "kit terminal", and it switches to that app, opens a web page, runs a
 // command, or presses keys.
 //
 // Each option is described in schema.json, next to this file: an editor that
@@ -67,7 +67,7 @@
 
   // The commands:
   // - trigger: the phrases you say, in words of the French model's vocabulary.
-  //   Spell the others with words that sound like them: "go intel li j".
+  //   Spell the others with words that sound like them: "kit", for KITT.
   // - actions: what voicy does, in order, each one of
   //   {"switch": "firefox"}                  an app, by its desktop file id
   //   {"open": "https://github.com"}         a web page
@@ -79,7 +79,7 @@
   //
   // For example:
   //   {
-  //     "trigger": ["ferme la fenêtre"],
+  //     "trigger": ["kit close the window"],
   //     // Harmful by mistake: voicy must be sure, and hear the whole phrase.
   //     "min_confidence": 0.95,
   //     "listen": { "while_speaking": false },
@@ -87,9 +87,8 @@
   //     "actions": [{ "keys": "alt+f4" }]
   //   }
   "commands": [
-    { "trigger": ["go terminal"], "actions": [{ "switch": "org.kde.konsole" }] },
-    { "trigger": ["go fichiers"], "actions": [{ "switch": "org.kde.dolphin" }] },
-    { "trigger": ["go paramètres"], "actions": [{ "switch": "systemsettings" }] },
-    { "trigger": ["ouvre wikipédia"], "actions": [{ "open": "https://fr.wikipedia.org" }] }
+    { "trigger": ["kit terminal"], "actions": [{ "switch": "org.kde.konsole" }] },
+    { "trigger": ["kit settings"], "actions": [{ "switch": "systemsettings" }] },
+    { "trigger": ["kit wikipedia"], "actions": [{ "open": "https://en.wikipedia.org" }] }
   ]
 }

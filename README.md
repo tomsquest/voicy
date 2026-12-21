@@ -1,6 +1,6 @@
 # voicy
 
-Say "go terminal", switch to the terminal. Voicy listens all the time and does
+Say "kit terminal", switch to the terminal. Voicy listens all the time and does
 what each command asks for: switch to an app, open a web page, run a shell
 command, press keys; on KDE Plasma 6.
 
@@ -24,7 +24,7 @@ microphone (pw-record) -> earshot VAD -> segments -> filter -> Vosk, the config'
   raises the app's most recent window, or cycles its windows when one is
   already active. With no window, the script calls voicy back, and voicy has
   Plasma launch the app (`kstart --application`), in a scope of its own.
-- **Opening**: a command may open a URL instead, "ouvre wikipédia": voicy raises
+- **Opening**: a command may open a URL instead, "kit wikipedia": voicy raises
   the default browser's most recent window, and `kde-open` opens the page.
 - **Running**: a command may run a shell command, in a systemd scope of its own:
   it outlives voicy.
@@ -43,7 +43,7 @@ microphone (pw-record) -> earshot VAD -> segments -> filter -> Vosk, the config'
 Each line of the log ends with what each step took after the end of speech,
 e.g. `silence 48 + decode 6 + notify 0 = 54 ms`, with `silence 0` when
 it was obeyed while you spoke. Another line says what its actions took, once
-done: `go firefox: done | switch 4 = 4 ms`.
+done: `kit firefox: done | switch 4 = 4 ms`.
 
 Live, it uses 2 to 3% of one core while people talk around it, and 140 MB of RAM.
 
@@ -107,7 +107,7 @@ commands: the phrases that trigger each, and its actions.
 
 ```jsonc
 {
-  "trigger": ["go dictée"],
+  "trigger": ["kit write"],
   "notification": { "text": "Dictate to Claude" },
   "actions": [
     { "switch": "com.anthropic.Claude" },
@@ -115,7 +115,7 @@ commands: the phrases that trigger each, and its actions.
   ]
 },
 {
-  "trigger": ["ferme la fenêtre"],
+  "trigger": ["kit close the window"],
   // Harmful by mistake: voicy must be sure, and hear the whole phrase.
   "min_confidence": 0.95,
   "listen": { "while_speaking": false },
@@ -141,10 +141,12 @@ sudo udevadm control --reload-rules
 sudo udevadm trigger --property-match=DEVNAME=/dev/uinput
 ```
 
-voicy warns about phrases it can't hear: the model doesn't know their words.
+voicy warns about phrases it can't hear: the model doesn't know their words. It
+doesn't know "KITT", for one, but "kit" sounds the same. Any other first word
+will do: "go terminal".
 
 `voicy command add` asks what you will say and what it does, and writes the
-command into the config, whose comments stay. `voicy command add go dictate`
+command into the config, whose comments stay. `voicy command add kit dictate`
 gives the phrase at once. When the model doesn't know a word, "dictate", you say
 the phrase three times: voicy has the model write down what it hears in words it
 knows, tries these spellings on the recordings, and offers those it would have
@@ -173,7 +175,7 @@ voicy start
 It has you say each phrase three times, then talk for a minute, yourself: no
 video. From these recordings it learns your voice on this microphone, then
 voicy obeys only voices near the ones it learnt: most streams and videos
-saying "go claude" are ignored (`not your voice` in the log, with how near the
+saying "kit claude" are ignored (`not your voice` in the log, with how near the
 voice was to yours, from -1 to 1; under 0.3, ignored). It isn't a lock: a
 command is too short to tell every voice from yours, and someone close to the
 microphone may be obeyed. Run it once per microphone: a voice sounds different
@@ -198,8 +200,8 @@ learn the voice in them: it can't tell which microphone heard it), and
 `voicy replay <folder>` plays them with the config as it is, with no action,
 and prints each mistake: after a change of phrase, say.
 
-Both read what a recording holds from its name: `<time>_said_go-claude.wav`,
-or `<time>_action_go-claude_...wav`, holds "go claude"; any other, no command.
+Both read what a recording holds from its name: `<time>_said_kit-claude.wav`,
+or `<time>_action_kit-claude_...wav`, holds "kit claude"; any other, no command.
 
 ## Replay a false positive
 
@@ -207,11 +209,11 @@ To find out why a command fired by mistake, record what voicy decodes: in the
 config, set `record_dir` in `debug`, e.g. `"~/Dev/voicy/data/segments"`.
 Each segment voicy decodes is then saved as a WAV, with about 1 s before and
 after it, named after what voicy did:
-`20261213-163659.042_action_go-firefox_0.98.wav`. The log line gives the name. It
+`20261213-163659.042_action_kit-firefox_0.98.wav`. The log line gives the name. It
 records your speech: turn it off once done.
 
 For `voicy replay` and `voicy learn`, rename the recordings voicy got wrong:
-`action` to `none` for a command nobody said, `none_...` to `said_go-claude` for
+`action` to `none` for a command nobody said, `none_...` to `said_kit-claude` for
 one it missed.
 
 To make a false positive a regression test, copy its WAV into

@@ -94,7 +94,7 @@ pub struct Listen {
     /// Default: 48. The short silence after a command not obeyed yet. Once it
     /// lasts this long, if voicy heard exactly one command, with at least
     /// `min_confidence`, it obeys. If not, it goes on listening: a pause in a
-    /// command ("go ... claude") costs nothing. A command whose words start
+    /// command ("kit ... claude") costs nothing. A command whose words start
     /// another one's ("code", with "code review") waits for `end_silence_ms`.
     /// Shorter reacts sooner, in steps of 16 ms. As long as `end_silence_ms`, and
     /// with `while_speaking` false, voicy waits for the end of what you say.
@@ -183,7 +183,7 @@ impl Default for Notification {
 pub struct Debug {
     /// Where voicy records the audio of each segment it decodes, with about 1 s
     /// before and after it: one 16 kHz mono WAV each, named after the time and
-    /// what voicy did, e.g. `20261213-163659.042_action_go-firefox_0.98.wav`. To
+    /// what voicy did, e.g. `20261213-163659.042_action_kit-firefox_0.98.wav`. To
     /// replay a command fired by mistake, and make it a test (see the README).
     ///
     /// WARNING: this records your speech, and keeps it until you delete it: the
@@ -275,12 +275,12 @@ pub enum NotificationKind {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Command {
-    /// The phrases it answers to, whole: "go claude", "ouvre wikipédia". You choose
-    /// the words, but a phrase you also say in conversation fires there too: "go
-    /// claude" is safer than "claude". Words of the French model's vocabulary
+    /// The phrases it answers to, whole: "kit claude", "kit wikipedia". You choose
+    /// the words, but a phrase you also say in conversation fires there too:
+    /// "kit claude" is safer than "claude". Words of the French model's vocabulary
     /// only: voicy warns, when it starts listening, about a phrase it can't
     /// hear. Spell a word the model doesn't know with words that sound like it:
-    /// "go intel li j". A phrase in two commands is an error.
+    /// "kit", for KITT. A phrase in two commands is an error.
     #[schemars(length(min = 1))]
     pub trigger: Vec<String>,
     /// What it does, in order. Each action waits for the one before: a switch
@@ -715,15 +715,15 @@ mod tests {
             config.commands[i].actions.clone()
         };
         assert_eq!(
-            actions("go paramètres"),
+            actions("kit settings"),
             [Action::Switch {
                 app: "systemsettings".into(),
                 class: None
             }]
         );
         assert_eq!(
-            actions("ouvre wikipédia"),
-            [Action::Open("https://fr.wikipedia.org".into())]
+            actions("kit wikipedia"),
+            [Action::Open("https://en.wikipedia.org".into())]
         );
         assert_eq!(config.listen.microphone, None);
         assert_eq!(config.debug.record_dir, None);

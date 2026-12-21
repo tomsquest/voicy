@@ -29,7 +29,7 @@ pub fn run(path: &Path, phrase: Option<&str>) -> Result<(), String> {
     let model = Model::load()?;
     let phrase = match phrase {
         Some(phrase) => checked(phrase, &config)?,
-        None => until_right("What will you say? e.g. go firefox", |phrase| {
+        None => until_right("What will you say? e.g. kit firefox", |phrase| {
             checked(phrase, &config)
         })?,
     };
