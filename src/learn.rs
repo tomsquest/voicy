@@ -1,15 +1,19 @@
-//! Suggests the settings that hear this voice best, on this microphone: records
-//! the user, then replays the recordings with many settings.
+//! Learns the user's voice on this microphone, and suggests the settings that
+//! hear it best: records the user, then replays the recordings with many
+//! settings.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use crate::audio::Source;
 use crate::config::Config;
 use crate::replay::{self, Mistakes, Recording};
 use crate::segmenter::{FRAME_DURATION, Frame};
-use crate::{Ears, Heard, Respond, audio, record, switch, sys, warn};
+use crate::voice::{self, Voices};
+use crate::vosk::{Model, Vosk};
+use crate::{Ears, Heard, Respond, audio, jsonc, record, service, switch, sys, warn};
 
 /// How each phrase is said, in turn.
 const TAKES: [&str; 3] = ["as usual", "fast", "softly, or from further away"];
@@ -18,13 +22,13 @@ const TAKE: Duration = Duration::from_secs(4);
 /// What is recorded after the phrase was heard.
 const AFTER: Duration = Duration::from_millis(800);
 /// Speech without a command, where any command is a mistake.
-const TALK: Duration = Duration::from_secs(120);
+const TALK: Duration = Duration::from_secs(60);
 
 const GAINS: [f32; 4] = [1.0, 1.5, 2.0, 3.0];
 const MIN_CONFIDENCES: [f64; 5] = [0.5, 0.6, 0.7, 0.8, 0.9];
 const WHILE_SPEAKING_CONFIDENCES: [f64; 2] = [0.9, 1.0];
 
-/// What `voicy tune` tunes.
+/// What `voicy learn` tunes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Settings {
     min_confidence: f64,
@@ -32,14 +36,27 @@ struct Settings {
     while_speaking_confidence: f64,
 }
 
-/// `voicy tune`: on the recordings in `dir`, or on new ones.
+/// `voicy learn`: from the recordings in `dir`, or from new ones.
 pub fn run(path: &Path, dir: Option<PathBuf>) -> Result<(), String> {
     let config = Config::load(path)?;
-    let (dir, new) = match dir {
-        Some(dir) => (dir, false),
-        None => (record(&config)?, true),
+    // A folder's voice is left unlearnt: which microphone heard it is unknown.
+    let (dir, recorded) = if let Some(dir) = dir {
+        (dir, None)
+    } else {
+        let (dir, microphone) = record(&config)?;
+        (dir, Some(microphone))
     };
     let recordings = replay::load(&dir, &config)?;
+    if let Some(microphone) = &recorded
+        && let Err(e) = learn_voice(&config, &recordings, microphone)
+    {
+        warn(&[format!("your voice isn't learnt: {e}")]);
+    }
+    // The settings are tried as voicy listens: obeying only these.
+    let voices = usable_voices(&config).unwrap_or_else(|e| {
+        warn(&[format!("any voice is obeyed: {e}")]);
+        Voices::default()
+    });
     let current = Settings::of(&config);
     let tries = grid(current);
     println!(
@@ -48,25 +65,27 @@ pub fn run(path: &Path, dir: Option<PathBuf>) -> Result<(), String> {
         tries.len(),
         replay::describe(&recordings)
     );
-    let results = try_all(&config, &recordings, &tries)?;
+    let results = try_all(&config, &recordings, &voices, &tries)?;
     let (now, best) = (results[0].1, best(&results));
     println!("\nYour settings: {now}");
     if best.0 == current {
         println!("No other does better: keep them.");
     } else {
-        println!(
-            "Suggested:     {}\n\nIn {}, set:\n\n{}\n",
-            best.1,
-            path.display(),
-            best.0
-        );
+        println!("Suggested:     {}\n\n{}\n", best.1, best.0);
         if now.total() - best.1.total() == 1 {
-            println!("Only one mistake fewer: it may be chance.");
+            println!("Only one mistake fewer: it may be chance. Kept.");
+        } else if sys::ask("Apply them?", true)? {
+            let missing = apply(path, current, best.0)?;
+            println!("Applied to {}.", path.display());
+            if !missing.is_empty() {
+                println!("Not there, to add by hand: {}", missing.join(", "));
+            }
+            service::reload()?;
         }
     }
-    print_hard_phrases(&best.0.applied(&config), &recordings)?;
+    print_hard_phrases(&best.0.applied(&config), &recordings, voices)?;
     println!("\nThe recordings are in {}", dir.display());
-    if new {
+    if recorded.is_some() {
         println!(
             "until the next reboot: move them to keep them. To start voicy again:\n  \
              voicy start"
@@ -90,6 +109,18 @@ impl Settings {
         config.listen.gain = self.gain;
         config.listen.while_speaking_confidence = self.while_speaking_confidence;
         config
+    }
+
+    /// Where each is in the config, and its value there.
+    fn entries(self) -> [(&'static [&'static str], String); 3] {
+        [
+            (&["min_confidence"], format!("{:?}", self.min_confidence)),
+            (&["listen", "gain"], format!("{:?}", self.gain)),
+            (
+                &["listen", "while_speaking_confidence"],
+                format!("{:?}", self.while_speaking_confidence),
+            ),
+        ]
     }
 
     /// How far from `other`: between settings that do as well, the nearest to
@@ -146,20 +177,84 @@ fn best(results: &[(Settings, Mistakes)]) -> (Settings, Mistakes) {
         .unwrap_or((current, now))
 }
 
+/// The voices voicy obeys, once it can tell them from others.
+fn usable_voices(config: &Config) -> Result<Voices, String> {
+    let voices = Voices::to_obey(config)?;
+    let (mut ears, _) = Ears::new(Respond::nothing(config))?;
+    ears.obey_only(voices.clone())?;
+    Ok(voices)
+}
+
+/// Learns the user's voice from `recordings`: the phrases said, and the talk.
+fn learn_voice(
+    config: &Config,
+    recordings: &[Recording],
+    microphone: &Source,
+) -> Result<(), String> {
+    let (mut vosk, _) = Vosk::new(&Model::load()?, config.phrases(), config.listen.gain)?;
+    vosk.print_voices()?;
+    let prints: Vec<Vec<f32>> = recordings
+        .iter()
+        .filter_map(|recording| voice::print(&mut vosk, &recording.samples()))
+        .collect();
+    let mut voices = Voices::load()?;
+    voices.learn(microphone, &prints)?;
+    let mut similarities: Vec<f32> = prints
+        .iter()
+        .map(|print| voices.similarity(print))
+        .collect();
+    similarities.sort_by(f32::total_cmp);
+    println!(
+        "\nYour voice on {} is learnt, from {} recordings (the least like it: {:.2?}).",
+        microphone.description,
+        prints.len(),
+        &similarities[..similarities.len().min(3)]
+    );
+    if config.listen.only_my_voice {
+        let voices = sys::plural(voices.len(), "voice");
+        println!("From now on, voicy obeys only the {voices} learnt.");
+    } else {
+        println!("voicy obeys any voice all the same: listen.only_my_voice is false.");
+    }
+    Ok(())
+}
+
+/// Writes the `settings` that differ from `current` into the config at `path`,
+/// comments kept. Returns those the config doesn't spell out, as `key: value`.
+fn apply(path: &Path, current: Settings, settings: Settings) -> Result<Vec<String>, String> {
+    let mut text = std::fs::read_to_string(path).map_err(sys::at(path))?;
+    let mut missing = vec![];
+    for ((key, value), (_, old)) in settings.entries().into_iter().zip(current.entries()) {
+        if old == value {
+            continue;
+        }
+        match jsonc::set(&text, key, &value) {
+            Some(set) => text = set,
+            None => missing.push(format!("{}: {value}", key.join("."))),
+        }
+    }
+    Config::parse(&text)?;
+    sys::write(path, &text)?;
+    Ok(missing)
+}
+
 /// Replays `recordings` with each of `tries`, on a few threads: each loads a
 /// model of its own, about 120 MB.
 fn try_all(
     config: &Config,
     recordings: &[Recording],
+    voices: &Voices,
     tries: &[Settings],
 ) -> Result<Vec<(Settings, Mistakes)>, String> {
     let threads = std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, 8));
     let next = AtomicUsize::new(0);
     let work = || {
+        let model = Model::load()?;
         let mut done = vec![];
         while let Some(&settings) = tries.get(next.fetch_add(1, Ordering::Relaxed)) {
             let config = settings.applied(config);
-            let (ears, _) = Ears::new(Respond::nothing(&config))?;
+            let (mut ears, _) = Ears::with_model(&model, Respond::nothing(&config))?;
+            ears.obey_only(voices.clone())?;
             done.push((settings, replay::replay(ears, recordings, |_, _, _| ())));
         }
         Ok::<_, String>(done)
@@ -178,10 +273,15 @@ fn try_all(
 
 /// What `config` gets wrong more than once: no setting helps, another phrase
 /// may.
-fn print_hard_phrases(config: &Config, recordings: &[Recording]) -> Result<(), String> {
+fn print_hard_phrases(
+    config: &Config,
+    recordings: &[Recording],
+    voices: Voices,
+) -> Result<(), String> {
     let mut missed = BTreeMap::<&str, usize>::new();
     let mut fired = BTreeMap::<&str, usize>::new();
-    let (ears, _) = Ears::new(Respond::nothing(config))?;
+    let (mut ears, _) = Ears::new(Respond::nothing(config))?;
+    ears.obey_only(voices)?;
     replay::replay(ears, recordings, |recording, _, heard| {
         let expected = recording.expected.as_ref();
         let obeyed = || heard.iter().filter_map(|heard| heard.obeyed);
@@ -202,17 +302,21 @@ fn print_hard_phrases(config: &Config, recordings: &[Recording]) -> Result<(), S
     Ok(())
 }
 
-/// Records the user saying each phrase, then talking. Returns where.
-fn record(config: &Config) -> Result<PathBuf, String> {
+/// Records the user saying each phrase, then talking. Returns where, and on
+/// which microphone.
+fn record(config: &Config) -> Result<(PathBuf, Source), String> {
     // One voicy at a time: the other would obey what is said here.
     let _bus = switch::session_bus()?;
     let (mut ears, left_out) = Ears::new(Respond::nothing(config))?;
     warn(&left_out);
+    // What learning the voice needs, before the user speaks for minutes.
+    Voices::load()?;
+    ears.vosk.print_voices()?;
     let phrases = ears.vosk.phrases().to_vec();
-    let dir = std::env::temp_dir().join(format!("voicy-tune-{}", record::local_time()));
+    let dir = std::env::temp_dir().join(format!("voicy-learn-{}", record::local_time()));
     println!(
         "voicy will record you, on the microphone it listens on, into\n  {}\n\
-         First {} phrases to say, one at a time, {} times each; then {} minutes of\n\
+         First {} phrases to say, one at a time, {} times each; then {} minute of\n\
          ordinary talk. Nothing is switched to, or opened.",
         dir.display(),
         phrases.len(),
@@ -223,12 +327,19 @@ fn record(config: &Config) -> Result<PathBuf, String> {
         return Err("nothing recorded".into());
     }
     record::create_dir(&dir)?;
-    let audio::Microphone { name, mut frames } = audio::microphone(
+    let audio::Microphone {
+        source,
+        stream,
+        mut frames,
+    } = audio::microphone(
         config.listen.microphone.as_deref(),
         || false,
         config.listen.buffer,
     )?;
-    println!("Listening on {name}.");
+    let source =
+        source.ok_or("PipeWire doesn't say which microphone it is: check it is plugged in")?;
+    println!("Listening on {}.", source.description);
+    let again = |e| format!("{e}: your voice isn't learnt. Run `voicy learn` again");
 
     for how in TAKES {
         println!("\nSay each one {how}:");
@@ -243,6 +354,7 @@ fn record(config: &Config) -> Result<PathBuf, String> {
                 }
                 println!("    nothing heard: {otherwise}");
             }
+            stream.still_on(&source).map_err(again)?;
             if spoke {
                 let name = format!("{}_said_{}.wav", record::local_time(), record::slug(phrase));
                 record::write(&dir.join(name), &samples)?;
@@ -251,7 +363,8 @@ fn record(config: &Config) -> Result<PathBuf, String> {
     }
 
     println!(
-        "\nNow talk for {} minutes, about anything but these commands; or play a video.",
+        "\nNow talk for {} minute, about anything but these commands: yourself, not a\n\
+         video, as voicy learns your voice from it too.",
         TALK.as_secs() / 60
     );
     let mut samples = vec![];
@@ -262,9 +375,10 @@ fn record(config: &Config) -> Result<PathBuf, String> {
         }
         false
     })?;
-    let name = format!("{}_talk.wav", record::local_time());
-    record::write(&dir.join(name), &samples)?;
-    Ok(dir)
+    stream.still_on(&source).map_err(again)?;
+    let talk = format!("{}_talk.wav", record::local_time());
+    record::write(&dir.join(talk), &samples)?;
+    Ok((dir, source))
 }
 
 /// One take of a phrase, added to `samples`; shows whether voicy heard it.

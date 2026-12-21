@@ -46,6 +46,40 @@ pub fn push(text: &str, key: &str, item: &str) -> Option<String> {
     None
 }
 
+/// `text` with the bare value (a number, true…) at `path`, keys from the root
+/// object, set to `value`; None if there is no such value.
+pub fn set(text: &str, path: &[&str], value: &str) -> Option<String> {
+    let (last, objects) = path.split_last()?;
+    let tokens = tokens(text);
+    let key = |i: usize| match (&tokens.get(i)?.what, &tokens.get(i + 1)?.what) {
+        (What::Text(key), What::Mark(':')) => Some(key.as_str()),
+        _ => None,
+    };
+    // The key of each object or array the token is in; the root's is "".
+    let mut keys: Vec<&str> = vec![];
+    for (i, token) in tokens.iter().enumerate() {
+        match token.what {
+            What::Mark('{' | '[') => keys.push(i.checked_sub(2).and_then(key).unwrap_or("")),
+            What::Mark('}' | ']') => {
+                keys.pop()?;
+            }
+            What::Text(_) if key(i) == Some(*last) && keys.get(1..) == Some(objects) => {
+                let old = tokens.get(i + 2)?;
+                let What::Text(old_value) = &old.what else {
+                    return None;
+                };
+                if text[old.at..].starts_with(['"', '\'']) {
+                    return None;
+                }
+                let end = old.at + old_value.len();
+                return Some(format!("{}{value}{}", &text[..old.at], &text[end..]));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Adds `item` on the line after `last`, the end of an item or its comma.
 fn insert(text: &str, last: &Token, item: &str) -> Option<String> {
     let What::Mark(mark) = last.what else {
@@ -157,6 +191,22 @@ mod tests {
         );
         for none in ["{}", "{a: []}", "{b: [{}]}", "{a: {}}", "]", "{a: [{}"] {
             assert_eq!(push_x(none), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn a_value_is_set_in_place() {
+        let text = "{\n  // why\n  a: 0.6, // a\n  \"b\": {\"a\": 1, c: [{a: 2}]},\n  d: \"x\"\n}";
+        assert_eq!(
+            set(text, &["a"], "0.7").unwrap(),
+            text.replace("a: 0.6", "a: 0.7")
+        );
+        assert_eq!(
+            set(text, &["b", "a"], "3.0").unwrap(),
+            text.replace("\"a\": 1", "\"a\": 3.0")
+        );
+        for none in [&["c"][..], &["b", "c"], &["d"], &["b"], &["a", "a"]] {
+            assert_eq!(set(text, none, "1"), None, "{none:?}");
         }
     }
 

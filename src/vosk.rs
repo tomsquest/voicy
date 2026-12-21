@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 use std::rc::Rc;
 
 use libloading::Library;
+use serde::Deserialize as _;
 
 use crate::config::starts_with_words;
 use crate::segmenter::SAMPLE_RATE;
@@ -22,6 +23,15 @@ const LIB_SHA256: &str = "bbdc8ed85c43979f6443142889770ea95cbfbc56cffb5c5dcd73af
 pub const MODEL: &str = "vosk-model-small-fr-0.22";
 const MODEL_URL: &str = "https://alphacephei.com/vosk/models/vosk-model-small-fr-0.22.zip";
 const MODEL_SHA256: &str = "cabf6180e177eb9b3a9a9d43a437bd5e549f3a7d09525e5d69a3fed787be12ad";
+const SPEAKER: &str = "vosk-model-spk-0.4";
+const SPEAKER_URL: &str = "https://alphacephei.com/vosk/models/vosk-model-spk-0.4.zip";
+const SPEAKER_SHA256: &str = "a74d8f51144484813e16af689bb0f916b7a111e2347f467c4933c1166097b5a7";
+/// Vosk prints no voice from a short speech: one is repeated up to this, a
+/// second. Half of it is too short for some.
+const PRINTED: usize = SAMPLE_RATE as usize;
+/// Vosk counts only the speech, not the silence around it: a speech still too
+/// short is repeated more, up to less than this.
+const MOST_PRINTED: usize = 16 * PRINTED;
 
 #[expect(clippy::cast_precision_loss, reason = "16000 is exact in f32")]
 const RATE: c_float = SAMPLE_RATE as c_float;
@@ -38,6 +48,8 @@ pub struct Decision {
     pub unfinished: bool,
     /// Nothing yet, or the first word of a phrase: a command may follow.
     pub may_start: bool,
+    /// The voice's, when the speaker model listens and Vosk heard enough.
+    pub print: Option<Vec<f32>>,
 }
 
 impl Decision {
@@ -69,8 +81,7 @@ impl Model {
         let cache = cache();
         let lib_path = fetched(&cache, LIB, LIB_URL, LIB_SHA256)?.join("libvosk.so");
         let model_path = fetched(&cache, MODEL, MODEL_URL, MODEL_SHA256)?;
-        let model_path = model_path.to_str().ok_or("the cache path isn't UTF-8")?;
-        let model_path = CString::new(model_path).map_err(|e| e.to_string())?;
+        let model_path = c_path(&model_path)?;
 
         // SAFETY: libvosk is the pinned release, whose vosk_api.h declares these
         // functions with these signatures; the path is a valid C string, and
@@ -87,7 +98,9 @@ impl Model {
             let final_result = sym(&lib, b"vosk_recognizer_final_result")?;
             let recognizer_free = sym(&lib, b"vosk_recognizer_free")?;
 
-            set_log_level(-1);
+            // Errors only: the speaker model warns of each layer unused for
+            // prints. Set once, as it holds for all threads.
+            set_log_level(-2);
             let raw = model_new(model_path.as_ptr());
             if raw.is_null() {
                 return Err("vosk couldn't load the model".into());
@@ -234,6 +247,14 @@ impl Vosk {
         Ok((vosk, left_out))
     }
 
+    /// Prints the voice of each speech decided from now on: on the words
+    /// decoded, the frames a command was heard in. Fetches the speaker model on
+    /// first use.
+    pub fn print_voices(&mut self) -> Result<(), String> {
+        SpeakerModel::load(&self.recognizer.model)?.listen(&self.recognizer);
+        Ok(())
+    }
+
     /// The phrases it can hear, and the index of each one's command.
     pub fn phrases(&self) -> &[(String, usize)] {
         &self.phrases
@@ -255,6 +276,23 @@ impl Vosk {
         decision(&self.recognizer.result(), &self.phrases)
     }
 
+    /// The voice's print in a speech, 16 kHz mono, that [`Self::decide`] found
+    /// too short to print; None if Vosk heard no words in it.
+    pub fn print_repeated(&mut self, samples: &[i16]) -> Option<Vec<f32>> {
+        if samples.is_empty() {
+            return None;
+        }
+        let mut times = PRINTED.div_ceil(samples.len()).max(2);
+        while samples.len() * times < MOST_PRINTED {
+            let print = self.decide(&samples.repeat(times)).print;
+            if print.is_some() {
+                return print;
+            }
+            times *= 2;
+        }
+        None
+    }
+
     /// Drops the segment being followed.
     pub fn forget(&mut self) {
         if self.fed > 0 {
@@ -262,6 +300,52 @@ impl Vosk {
             // just dropped.
             self.decide(&[]);
         }
+    }
+}
+
+/// Prints voices: near prints, the same voice.
+struct SpeakerModel {
+    raw: *mut c_void,
+    free: unsafe extern "C" fn(*mut c_void),
+    set: unsafe extern "C" fn(RawRecognizer, *mut c_void),
+    /// Keeps libvosk loaded.
+    _lib: Rc<Model>,
+}
+
+impl SpeakerModel {
+    fn load(model: &Rc<Model>) -> Result<Self, String> {
+        let path = c_path(&fetched(&cache(), SPEAKER, SPEAKER_URL, SPEAKER_SHA256)?)?;
+        // SAFETY: vosk_api.h declares these functions with these signatures;
+        // the path is a C string, and the speaker model is checked before use.
+        unsafe {
+            let new: unsafe extern "C" fn(*const c_char) -> *mut c_void =
+                sym(&model.lib, b"vosk_spk_model_new")?;
+            let raw = new(path.as_ptr());
+            if raw.is_null() {
+                return Err("vosk couldn't load the speaker model".into());
+            }
+            Ok(Self {
+                raw,
+                free: sym(&model.lib, b"vosk_spk_model_free")?,
+                set: sym(&model.lib, b"vosk_recognizer_set_spk_model")?,
+                _lib: Rc::clone(model),
+            })
+        }
+    }
+
+    /// Has `recognizer` print the voices it hears: it keeps the speaker model.
+    fn listen(&self, recognizer: &Recognizer) {
+        // SAFETY: both are valid, and libvosk counts the recognizer's
+        // reference to the speaker model.
+        unsafe { (self.set)(recognizer.raw, self.raw) }
+    }
+}
+
+impl Drop for SpeakerModel {
+    fn drop(&mut self) {
+        // SAFETY: created by libvosk, freed once, while the library is loaded.
+        // libvosk keeps it for the recognizers that print with it.
+        unsafe { (self.free)(self.raw) }
     }
 }
 
@@ -347,7 +431,13 @@ fn decision(json: &str, phrases: &[(String, usize)]) -> Decision {
         confidence,
         unfinished,
         may_start,
+        print: Vec::deserialize(&result["spk"]).ok(),
     }
+}
+
+fn c_path(path: &Path) -> Result<CString, String> {
+    let path = path.to_str().ok_or("the cache path isn't UTF-8")?;
+    CString::new(path).map_err(|e| e.to_string())
 }
 
 /// A function from libvosk, by name.
@@ -389,7 +479,7 @@ fn fetched(cache: &Path, name: &str, url: &str, sha256: &str) -> Result<PathBuf,
         return Ok(dir);
     }
     std::fs::create_dir_all(cache).map_err(sys::at(cache))?;
-    // Threads and processes loading at once (`voicy tune`, the tests) fetch it once.
+    // Threads and processes loading at once (`voicy learn`, the tests) fetch it once.
     let lock = cache.join(format!("{name}.lock"));
     let lock = std::fs::File::create(&lock)
         .and_then(|file| file.lock().map(|()| file))

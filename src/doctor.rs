@@ -91,7 +91,7 @@ impl Report {
     /// An error when something is wrong: voicy exits with 1.
     fn end(self) -> Result<(), String> {
         println!();
-        let warnings = plural(self.warnings, "warning");
+        let warnings = sys::plural(self.warnings, "warning");
         match self.problems {
             0 if self.warnings == 0 => {
                 println!("All good.");
@@ -101,16 +101,8 @@ impl Report {
                 println!("Nothing wrong, {warnings}.");
                 Ok(())
             }
-            n => Err(format!("{}, {warnings}", plural(n, "problem"))),
+            n => Err(format!("{}, {warnings}", sys::plural(n, "problem"))),
         }
-    }
-}
-
-fn plural(n: usize, word: &str) -> String {
-    if n == 1 {
-        format!("1 {word}")
-    } else {
-        format!("{n} {word}s")
     }
 }
 
@@ -234,7 +226,7 @@ fn config(
     };
     report.ok(&format!(
         "{shown}: {}",
-        plural(config.commands.len(), "command")
+        sys::plural(config.commands.len(), "command")
     ));
     if let Some(model) = model {
         phrases(report, &config, model);
@@ -357,7 +349,7 @@ fn apps(report: &mut Report, config: &Config) {
         report.problem(&format!("switch: no app {app} ({app}.desktop)"), &fix);
     }
     if found > 0 {
-        report.ok(&format!("switch: {}, installed", plural(found, "app")));
+        report.ok(&format!("switch: {}, installed", sys::plural(found, "app")));
     }
 }
 
@@ -436,7 +428,7 @@ fn microphone(report: &mut Report, config: Option<&Config>) {
         }
     };
     opened.set(Some(Instant::now()));
-    let name = &microphone.name;
+    let name = audio::describe(microphone.source.as_ref());
     let (mut frames, mut sound) = (0, false);
     for frame in microphone.frames {
         match frame {
@@ -578,13 +570,6 @@ mod tests {
         let config = sys::home().join(".config/voicy/config.jsonc");
         assert_eq!(tilde(&config), "~/.config/voicy/config.jsonc");
         assert_eq!(tilde(Path::new("/etc/voicy.jsonc")), "/etc/voicy.jsonc");
-    }
-
-    #[test]
-    fn counts_are_plural_but_one() {
-        assert_eq!(plural(1, "problem"), "1 problem");
-        assert_eq!(plural(0, "warning"), "0 warnings");
-        assert_eq!(plural(3, "command"), "3 commands");
     }
 
     #[test]

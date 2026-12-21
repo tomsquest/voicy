@@ -31,6 +31,8 @@
     "buffer_ms": 16,
     // How many times louder the sound is made before it is decoded.
     "gain": 2.0,
+    // Obey only your voice, once `voicy learn` has learnt it. false: any voice.
+    "only_my_voice": true,
     // Obey as soon as the command is heard, often before its last word ends.
     "while_speaking": true,
     // The confidence that takes, when it is more than min_confidence.

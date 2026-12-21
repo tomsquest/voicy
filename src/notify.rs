@@ -63,6 +63,17 @@ impl Alerts {
         self.show(Urgency::Critical, "voicy stopped listening", why);
     }
 
+    /// voicy can't tell the user's voice, though it learnt it: shown until the
+    /// user closes it.
+    pub fn any_voice(&self, why: &str) {
+        eprintln!("warning: any voice is obeyed: {why}");
+        self.show(
+            Urgency::Critical,
+            "voicy obeys any voice, not only yours",
+            why,
+        );
+    }
+
     fn show(&self, urgency: Urgency, summary: &str, body: &str) {
         let hints = HashMap::from([("urgency", Value::from(urgency as u8))]);
         let sent = desktop_notification(

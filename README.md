@@ -159,23 +159,42 @@ quits on SIGHUP, as usual).
 `voicy config path` prints the config's path, `voicy config show` its content,
 and `voicy config check` checks it without opening it.
 
-## Tune voicy to your voice and microphone
+## Learn your voice and microphone
 
-On a new machine, or when voicy misses commands or fires by mistake:
+On a new machine, a new microphone, or when voicy misses commands or fires by
+mistake:
 
 ```bash
 voicy stop
-voicy tune
+voicy learn
 voicy start
 ```
 
-It has you say each phrase three times, then talk for two minutes. It then
-replays the recordings with other `min_confidence`, `gain` and
-`while_speaking_confidence` (a command's own `min_confidence` stays), and prints the settings that make the fewest
-mistakes, for you to put in the config, and the phrases that stay hard to hear.
+It has you say each phrase three times, then talk for a minute, yourself: no
+video. From these recordings it learns your voice on this microphone, then
+voicy obeys only voices near the ones it learnt: most streams and videos
+saying "go claude" are ignored (`not your voice` in the log, with how near the
+voice was to yours, from -1 to 1; under 0.3, ignored). It isn't a lock: a
+command is too short to tell every voice from yours, and someone close to the
+microphone may be obeyed. Run it once per microphone: a voice sounds different
+on each. Without it, or with `"only_my_voice": false` in the config's `listen`,
+voicy obeys any voice. If it can't read the voices it
+learnt, or load the speaker model, it obeys any voice too, and a notification
+says so. The voices are kept in `~/.local/share/voicy/voices.json`: delete it
+to forget them. The first `learn` downloads Vosk's speaker model, 13 MB.
 
-The recordings stay on your machine, in `/tmp/voicy-tune-<time>`: move them to
-keep them. `voicy tune <folder>` tries again on them, and
+It then replays the recordings with other `min_confidence`, `gain` and
+`while_speaking_confidence` (a command's own `min_confidence` stays), shows
+the settings that make the fewest mistakes, and writes them into the config
+if you agree (those it doesn't spell out, it lists for you to add); and the
+phrases that stay hard to hear.
+
+It doesn't tell your voice from someone talking over it, nor your own
+conversation from your commands.
+
+The recordings stay on your machine, in `/tmp/voicy-learn-<time>`: move them to
+keep them. `voicy learn <folder>` suggests settings from them again (it doesn't
+learn the voice in them: it can't tell which microphone heard it), and
 `voicy replay <folder>` plays them with the config as it is, with no action,
 and prints each mistake: after a change of phrase, say.
 
@@ -191,7 +210,7 @@ after it, named after what voicy did:
 `20261213-163659.042_action_go-firefox_0.98.wav`. The log line gives the name. It
 records your speech: turn it off once done.
 
-For `voicy replay` and `voicy tune`, rename the recordings voicy got wrong:
+For `voicy replay` and `voicy learn`, rename the recordings voicy got wrong:
 `action` to `none` for a command nobody said, `none_...` to `said_go-claude` for
 one it missed.
 

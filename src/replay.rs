@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::config::Config;
 use crate::record::slug;
 use crate::segmenter::{FRAME, FRAME_DURATION, Frame, SAMPLE_RATE};
+use crate::voice::Voices;
 use crate::{Ears, Heard, Respond, sys, warn};
 
 /// Samples of silence added on each side of a recording: a second.
@@ -21,6 +22,11 @@ pub struct Recording {
 }
 
 impl Recording {
+    /// Its sound, the silences added included.
+    pub fn samples(&self) -> Vec<i16> {
+        self.frames.concat()
+    }
+
     /// Of command `command`'s `phrase`, just said.
     pub fn said(phrase: &str, command: usize, samples: &[i16]) -> Self {
         Self {
@@ -89,8 +95,9 @@ impl std::fmt::Display for Mistakes {
 pub fn run(config: &Path, dir: &Path) -> Result<(), String> {
     let config = Config::load(config)?;
     let recordings = load(dir, &config)?;
-    let (ears, left_out) = Ears::new(Respond::nothing(&config))?;
+    let (mut ears, left_out) = Ears::new(Respond::nothing(&config))?;
     warn(&left_out);
+    ears.obey_only(Voices::to_obey(&config)?)?;
     let mistakes = replay(ears, &recordings, |recording, mistakes, heard| {
         if mistakes.total() > 0 {
             println!("{}: {mistakes}", recording.name);

@@ -11,6 +11,7 @@ mod edit;
 mod jsonc;
 mod keyboard;
 mod kwin;
+mod learn;
 mod notify;
 mod open;
 mod paused;
@@ -21,7 +22,7 @@ mod service;
 mod switch;
 mod sys;
 mod tray;
-mod tune;
+mod voice;
 mod vosk;
 
 use std::io::IsTerminal as _;
@@ -40,6 +41,7 @@ use segmenter::{Frame, Moment, Segment, Segmenter};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 use tray::Request;
+use voice::Voices;
 use zbus::Connection;
 
 /// Why this segment is dropped, if it is: only isolated, short utterances are
@@ -93,7 +95,7 @@ fn main() {
         Mode::ConfigCheck => edit::check(&config),
         Mode::List => Config::load(&config).and_then(|config| sys::print(&config.list())),
         Mode::Add(phrase) => add::run(&config, phrase.as_deref()),
-        Mode::Tune(dir) => tune::run(&config, dir),
+        Mode::Learn(dir) => learn::run(&config, dir),
         Mode::Replay(dir) => replay::run(&config, &dir),
     };
     if let Err(message) = result {
@@ -263,6 +265,15 @@ fn listen(
     let started = Instant::now();
     let (mut ears, left_out) = Ears::new(respond)?;
     warn(&left_out);
+    // Rather any voice than none: voicy must listen.
+    match Voices::to_obey(&config).and_then(|voices| ears.obey_only(voices)) {
+        Ok(()) if ears.voices.is_empty() => {}
+        Ok(()) => eprintln!(
+            "obeys only the {} learnt",
+            sys::plural(ears.voices.len(), "voice")
+        ),
+        Err(message) => alerts.any_voice(&message),
+    }
     eprintln!(
         "vosk loaded in {:.1}s; {} phrases",
         started.elapsed().as_secs_f32(),
@@ -274,12 +285,24 @@ fn listen(
             .inspect_err(|message| eprintln!("warning: not recording: {message}"))
             .ok()
     });
-    let audio::Microphone { name, mut frames } = audio::microphone(
+    let audio::Microphone {
+        source, mut frames, ..
+    } = audio::microphone(
         config.listen.microphone.as_deref(),
         || requests.interrupting(),
         config.listen.buffer,
     )?;
-    eprintln!("listening on {name}");
+    eprintln!("listening on {}", audio::describe(source.as_ref()));
+    if let Some(source) = &source
+        && !ears.voices.is_empty()
+        && !ears.voices.on(source)
+    {
+        warn(&[
+            "your voice isn't learnt on this microphone: some commands may be \
+             ignored as another's. Run `voicy learn` on it"
+                .into(),
+        ]);
+    }
 
     let (listening, cpu_at_start) = (Instant::now(), cpu_time());
     let ended = frames.try_for_each(|frame| {
@@ -313,6 +336,8 @@ struct Heard {
 struct Ears<'a> {
     respond: Respond<'a>,
     recorder: Option<Recorder>,
+    /// Empty to obey any voice.
+    voices: Voices,
     vosk: vosk::Vosk,
     detector: earshot::Detector,
     segmenter: Segmenter,
@@ -339,6 +364,7 @@ impl<'a> Ears<'a> {
         let ears = Self {
             respond,
             recorder: None,
+            voices: Voices::default(),
             vosk,
             detector: earshot::Detector::default(),
             segmenter: segmenter(&config.listen),
@@ -347,6 +373,15 @@ impl<'a> Ears<'a> {
             stats: Stats::default(),
         };
         Ok((ears, left_out))
+    }
+
+    /// Obeys only `voices` from now on, or any voice if there are none.
+    fn obey_only(&mut self, voices: Voices) -> Result<(), String> {
+        if !voices.is_empty() {
+            self.vosk.print_voices()?;
+        }
+        self.voices = voices;
+        Ok(())
     }
 
     /// Forgets all it heard, as if new, but keeps the loaded model.
@@ -421,22 +456,22 @@ impl<'a> Ears<'a> {
         steps.add("decode", decode);
         self.stats.decisions += 1;
         self.stats.deciding += decode;
-        let answer = match moment {
-            Moment::Speech | Moment::Quiet => {
-                let look = self.respond.look(&decision);
-                self.eager.confirms(segment.speech, look)
-            }
-            Moment::Pause => decision
-                .sure(|i| self.respond.config.min_confidence(i))
-                .is_some(),
-            Moment::End => true,
-        };
-        if !answer {
+        if !(self.respond).answers(moment, segment.speech, &decision, &mut self.eager) {
             return None;
         }
-        self.obeyed = (!ended).then_some(segment.speech);
-        let outcome = self.respond.to(&decision, &mut steps);
+        let similarity =
+            (!self.voices.is_empty() && self.respond.heard(&decision).is_some()).then(|| {
+                steps.time("print", || {
+                    (self.voices).nearest(&decision, &segment.samples, &mut self.vosk)
+                })
+            });
+        if !ended && !voice::obeyed(similarity) {
+            // Not yet: the more speech, the surer whose voice it is.
+            return None;
+        }
+        let outcome = self.respond.to(&decision, similarity, &mut steps);
         let acted = matches!(outcome, Outcome::Action(..));
+        self.obeyed = (!ended && acted).then_some(segment.speech);
         self.stats.actions += u32::from(acted);
         // After the response: recording never delays it.
         let saving = self.recorder.as_mut().map_or_else(String::new, |recorder| {
@@ -448,8 +483,9 @@ impl<'a> Ears<'a> {
             );
             format!("  saving {name}")
         });
+        let voice = similarity.map_or_else(String::new, |s| format!(", voice {s:.2}"));
         let line = format!(
-            "{}  -> {outcome}  (heard \"{}\", conf {:.2}){steps}{saving}",
+            "{}  -> {outcome}  (heard \"{}\", conf {:.2}{voice}){steps}{saving}",
             head(),
             decision.heard,
             decision.confidence
@@ -489,6 +525,21 @@ impl<'a> Respond<'a> {
 }
 
 impl Respond<'_> {
+    /// Whether to respond to what was heard now, not later.
+    fn answers(
+        &self,
+        moment: Moment,
+        speech: Duration,
+        decision: &vosk::Decision,
+        eager: &mut Eager,
+    ) -> bool {
+        match moment {
+            Moment::Speech | Moment::Quiet => eager.confirms(speech, self.look(decision)),
+            Moment::Pause => decision.sure(|i| self.config.min_confidence(i)).is_some(),
+            Moment::End => true,
+        }
+    }
+
     /// What was heard, while the user still speaks.
     fn look(&self, decision: &vosk::Decision) -> Look {
         let config = self.config;
@@ -506,17 +557,30 @@ impl Respond<'_> {
         }
     }
 
-    /// Notifies the command heard, if any, and starts its actions if it is sure.
-    /// Adds the time that took to `steps`.
-    fn to(&self, decision: &vosk::Decision, steps: &mut Steps) -> Outcome<'_> {
-        let config = self.config;
+    /// The command heard, if confidently enough.
+    fn heard(&self, decision: &vosk::Decision) -> Option<usize> {
+        (decision.command).filter(|&i| decision.confidence >= self.config.min_confidence(i))
+    }
+
+    /// Notifies the command heard, if any, and starts its actions if it is sure,
+    /// and its voice near enough to the user's. Adds the time that took to
+    /// `steps`.
+    fn to(
+        &self,
+        decision: &vosk::Decision,
+        similarity: Option<f32>,
+        steps: &mut Steps,
+    ) -> Outcome<'_> {
         let Some(i) = decision.command else {
             return Outcome::Nothing;
         };
-        let command = &config.commands[i];
-        if decision.confidence < config.min_confidence(i) {
+        let command = &self.config.commands[i];
+        if self.heard(decision).is_none() {
             self.notify(steps, |notifier| notifier.unsure(i));
             return Outcome::Unsure(command.first_phrase());
+        }
+        if !voice::obeyed(similarity) {
+            return Outcome::Stranger(command.first_phrase());
         }
         self.notify(steps, |notifier| notifier.done(i));
         if let Some(actor) = &self.actor {
@@ -537,6 +601,8 @@ enum Outcome<'a> {
     Nothing,
     /// A command's first phrase, heard too unsure.
     Unsure(&'a str),
+    /// A command's first phrase, in another voice than the user's.
+    Stranger(&'a str),
     /// A command, obeyed.
     Action(&'a config::Command),
 }
@@ -547,6 +613,7 @@ impl Outcome<'_> {
         match self {
             Self::Nothing => "none",
             Self::Unsure(_) => "unsure",
+            Self::Stranger(_) => "stranger",
             Self::Action(..) => "action",
         }
     }
@@ -557,6 +624,7 @@ impl std::fmt::Display for Outcome<'_> {
         match self {
             Self::Nothing => write!(f, "no action"),
             Self::Unsure(name) => write!(f, "{name}?  ignored: low confidence"),
+            Self::Stranger(name) => write!(f, "{name}?  ignored: not your voice"),
             Self::Action(command) => {
                 write!(
                     f,
@@ -777,6 +845,51 @@ mod tests {
         assert_eq!(lines.len(), 2, "{lines:?}");
         assert!(lines[0].contains("-> ACTION go firefox "), "{lines:?}");
         assert!(lines[1].contains("follows other speech"), "{lines:?}");
+    }
+
+    /// As another voice would say it: a fourth higher, and faster.
+    fn by_another(recording: &[Frame]) -> Vec<Frame> {
+        let samples: Vec<i16> = (recording.concat().chunks(4))
+            .flat_map(|four| four.iter().copied().take(3))
+            .collect();
+        samples.as_chunks().0.to_vec()
+    }
+
+    #[test]
+    fn only_the_voice_learnt_is_obeyed() {
+        let mut config = replay::recordings_config();
+        let speeches = ["go-code", "go-firefox"].map(|name| recording(name).concat());
+        let mut vosk = ears(&config).vosk;
+        vosk.print_voices().unwrap();
+        let voices = Voices::of(&mut vosk, &speeches);
+        for while_speaking in [true, false] {
+            config.listen.while_speaking = while_speaking;
+            let mut ears = ears(&config);
+            ears.obey_only(voices.clone()).unwrap();
+
+            let lines = hear_all(&mut ears, &recording("go-terminal"));
+            assert_eq!(lines.len(), 1, "{lines:?}");
+            assert!(lines[0].contains("-> ACTION go terminal "), "{lines:?}");
+
+            ears.forget();
+            // Said once, whatever the looks and pauses before the end.
+            let lines = hear_all(&mut ears, &by_another(&recording("go-terminal")));
+            assert_eq!(lines.len(), 1, "{lines:?}");
+            assert!(
+                lines[0].contains("go terminal?  ignored: not your voice"),
+                "{lines:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn any_voice_is_obeyed_before_one_is_learnt() {
+        let config = replay::recordings_config();
+        let mut ears = ears(&config);
+        ears.obey_only(Voices::default()).unwrap();
+        let lines = hear_all(&mut ears, &by_another(&recording("go-terminal")));
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("-> ACTION go terminal "), "{lines:?}");
     }
 
     #[test]

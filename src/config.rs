@@ -76,6 +76,9 @@ pub struct Listen {
     /// commands in conversations, and distorts a loud voice. 1 changes nothing.
     #[schemars(extend("exclusiveMinimum" = 0))]
     pub gain: f32,
+    /// Default: true. voicy obeys only your voice, once `voicy learn` has learnt
+    /// it; until then, any voice. false: any voice, and what it learnt is kept.
+    pub only_my_voice: bool,
     /// Default: true. voicy decodes while you speak. With true, it obeys as soon
     /// as it hears the same command twice, 32 ms apart, often before you finish
     /// its last word. The fastest, for a few percent more of one core while you
@@ -131,6 +134,7 @@ impl Default for Listen {
             microphone: None,
             buffer: ms(16),
             gain: 2.0,
+            only_my_voice: true,
             while_speaking: true,
             while_speaking_confidence: 0.9,
             early_silence: ms(48),

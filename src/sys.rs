@@ -111,6 +111,15 @@ pub fn spawn_quiet(
     spawn(detach(command).stderr(Stdio::null()), failed)
 }
 
+/// `1 app`, `2 apps`.
+pub fn plural(n: usize, word: &str) -> String {
+    if n == 1 {
+        format!("1 {word}")
+    } else {
+        format!("{n} {word}s")
+    }
+}
+
 /// Asks a yes or no question on the terminal; Enter answers `default`, and
 /// no terminal (end of input) answers no.
 pub fn ask(question: &str, default: bool) -> Result<bool, String> {
@@ -148,6 +157,13 @@ mod tests {
     use std::sync::mpsc;
 
     use super::*;
+
+    #[test]
+    fn counts_are_plural_but_one() {
+        assert_eq!(plural(1, "problem"), "1 problem");
+        assert_eq!(plural(0, "warning"), "0 warnings");
+        assert_eq!(plural(3, "command"), "3 commands");
+    }
 
     #[test]
     fn only_an_error_exit_is_a_failure() {

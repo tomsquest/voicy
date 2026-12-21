@@ -359,12 +359,14 @@ fn record(config: &Config, phrase: &str) -> Result<Vec<Vec<i16>>, String> {
     let paused = service::suspend()?;
     // Dropped before the service starts again, which needs it.
     let _bus = switch::session_bus()?;
-    let audio::Microphone { name, mut frames } = audio::microphone(
+    let audio::Microphone {
+        source, mut frames, ..
+    } = audio::microphone(
         config.listen.microphone.as_deref(),
         || paused.interrupted(),
         config.listen.buffer,
     )?;
-    println!("Listening on {name}.");
+    println!("Listening on {}.", audio::describe(source.as_ref()));
     let takes = (1..=TAKES)
         .map(|n| {
             println!("  {n}/{TAKES}: say \"{phrase}\"");

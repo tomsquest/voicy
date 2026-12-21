@@ -194,7 +194,7 @@ pub fn voicy() -> Result<(Option<bool>, &'static str), String> {
         None => "not running",
         Some(true) => "listening",
         Some(false) if Paused::file().get()? => "paused: Resume, in the tray, has it listen again",
-        Some(false) => "not listening: `voicy tune` or `command add` records, or see `voicy logs`",
+        Some(false) => "not listening: `voicy learn` or `command add` records, or see `voicy logs`",
     };
     Ok((listening, words))
 }

@@ -42,9 +42,10 @@ The commands you can say:
 {COMMAND_USAGE}
 
 Your voice and microphone:
-  tune [folder]         record you saying each phrase, then talking, and suggest
-                        the settings that hear you best; on a folder of
-                        recordings, only suggest
+  learn [folder]        record you saying each phrase, then talking: learn your
+                        voice on this microphone, the only one voicy then
+                        obeys, and suggest the settings that hear you best;
+                        on a folder of recordings, only suggest
   replay <folder>       play a folder of recordings to voicy, with no action,
                         and count its mistakes
 
@@ -103,7 +104,7 @@ pub enum Mode {
     ConfigCheck,
     List,
     Add(Option<String>),
-    Tune(Option<PathBuf>),
+    Learn(Option<PathBuf>),
     Replay(PathBuf),
 }
 
@@ -140,8 +141,8 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Mode, String> {
             let phrase = (!phrase.is_empty()).then(|| phrase.join(" "));
             Ok(Mode::Add(phrase))
         }
-        ["tune"] => Ok(Mode::Tune(None)),
-        ["tune", dir] if !dir.starts_with('-') => Ok(Mode::Tune(Some(dir.into()))),
+        ["learn"] => Ok(Mode::Learn(None)),
+        ["learn", dir] if !dir.starts_with('-') => Ok(Mode::Learn(Some(dir.into()))),
         ["replay", dir] if !dir.starts_with('-') => Ok(Mode::Replay(dir.into())),
         ["replay"] => Err("usage: voicy replay <folder>".into()),
         _ => {
@@ -186,8 +187,8 @@ mod tests {
         assert_eq!(mode("command add"), Ok(Mode::Add(None)));
         let phrase = Some("go dictate".into());
         assert_eq!(mode("command add go dictate"), Ok(Mode::Add(phrase)));
-        assert_eq!(mode("tune"), Ok(Mode::Tune(None)));
-        assert_eq!(mode("tune a"), Ok(Mode::Tune(Some("a".into()))));
+        assert_eq!(mode("learn"), Ok(Mode::Learn(None)));
+        assert_eq!(mode("learn a"), Ok(Mode::Learn(Some("a".into()))));
         assert_eq!(mode("replay a"), Ok(Mode::Replay("a".into())));
     }
 
@@ -202,7 +203,7 @@ mod tests {
             "start now",
             "command loud",
             "command add --loud",
-            "tune --loud",
+            "learn --loud",
             "replay",
             "--version x",
             "--no-tray",
