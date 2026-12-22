@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="126" viewBox="20 15 760 120">
+ <title>VOICY in chrome letters, KITT's red scanner sweeping behind</title>
+ <!-- 18 ticks of 0.1 s: 8 lamps going right, 8 coming back, a tick of rest at each end. The glow dies before the lamp. -->
+ <style>
+  use { opacity: 0; mix-blend-mode: screen; animation: lamp 1.8s linear infinite }
+  .glow use { animation-name: glow }
+  @keyframes lamp { 0% { opacity: 0 } 5.6% { opacity: 0.63 } 11.1% { opacity: 1 } 27.8% { opacity: 1 } 33.3% { opacity: 0.9 } 38.9% { opacity: 0.67 } 44.4% { opacity: 0.39 } 50% { opacity: 0.17 } 55.6% { opacity: 0.1 } 61.1% { opacity: 0.04 } 66.7%, 100% { opacity: 0 } }
+  @keyframes glow { 0% { opacity: 0 } 5.6% { opacity: 0.2 } 11.1% { opacity: 1 } 22.2% { opacity: 0.85 } 33.3% { opacity: 0.6 } 38.9% { opacity: 0.3 } 44.4%, 100% { opacity: 0 } }
+ </style>
+ <defs>
+  <radialGradient id="halo"><stop offset="0" stop-color="#ff1408" stop-opacity=".6"/><stop offset=".35" stop-color="#e01008" stop-opacity=".28"/><stop offset=".7" stop-color="#a00804" stop-opacity=".07"/><stop offset="1" stop-color="#a00804" stop-opacity="0"/></radialGradient>
+  <radialGradient id="bulb"><stop offset="0" stop-color="#fff0b0"/><stop offset=".35" stop-color="#ffc860"/><stop offset=".5" stop-color="#ff6a30"/><stop offset="1" stop-color="#ff1a10" stop-opacity="0"/></radialGradient>
+  <g id="lamp">
+   <rect x="-40" y="59" width="80" height="32" fill="#fa0a06"/>
+   <path d="M-39 59v32M39 59v32" stroke="#ff6a50" stroke-width="1.5"/>
+  </g>
+  <g id="glow">
+   <ellipse cy="75" rx="100" ry="60" fill="url(#halo)"/>
+   <circle cy="75" r="15" fill="url(#bulb)"/>
+  </g>
+  <linearGradient id="chrome" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset=".2" stop-color="#c3cce0"/><stop offset=".42" stop-color="#4a5678"/><stop offset=".53" stop-color="#0d1022"/><stop offset=".55" stop-color="#e9e6f2"/><stop offset=".75" stop-color="#a9a6bd"/><stop offset="1" stop-color="#f8f7ff"/></linearGradient>
+ </defs>
+ <rect x="20" y="15" width="760" height="120" rx="12" fill="#050506"/>
+ <g>
+  <use href="#lamp" x="120" style="animation-delay: -1.8s"/>
+  <use href="#lamp" x="200" style="animation-delay: -1.7s"/>
+  <use href="#lamp" x="280" style="animation-delay: -1.6s"/>
+  <use href="#lamp" x="360" style="animation-delay: -1.5s"/>
+  <use href="#lamp" x="440" style="animation-delay: -1.4s"/>
+  <use href="#lamp" x="520" style="animation-delay: -1.3s"/>
+  <use href="#lamp" x="600" style="animation-delay: -1.2s"/>
+  <use href="#lamp" x="680" style="animation-delay: -1.1s"/>
+  <use href="#lamp" x="680" style="animation-delay: -0.9s"/>
+  <use href="#lamp" x="600" style="animation-delay: -0.8s"/>
+  <use href="#lamp" x="520" style="animation-delay: -0.7s"/>
+  <use href="#lamp" x="440" style="animation-delay: -0.6s"/>
+  <use href="#lamp" x="360" style="animation-delay: -0.5s"/>
+  <use href="#lamp" x="280" style="animation-delay: -0.4s"/>
+  <use href="#lamp" x="200" style="animation-delay: -0.3s"/>
+  <use href="#lamp" x="120" style="animation-delay: -0.2s"/>
+ </g>
+ <g class="glow">
+  <use href="#glow" x="120" style="animation-delay: -1.8s"/>
+  <use href="#glow" x="200" style="animation-delay: -1.7s"/>
+  <use href="#glow" x="280" style="animation-delay: -1.6s"/>
+  <use href="#glow" x="360" style="animation-delay: -1.5s"/>
+  <use href="#glow" x="440" style="animation-delay: -1.4s"/>
+  <use href="#glow" x="520" style="animation-delay: -1.3s"/>
+  <use href="#glow" x="600" style="animation-delay: -1.2s"/>
+  <use href="#glow" x="680" style="animation-delay: -1.1s"/>
+  <use href="#glow" x="680" style="animation-delay: -0.9s"/>
+  <use href="#glow" x="600" style="animation-delay: -0.8s"/>
+  <use href="#glow" x="520" style="animation-delay: -0.7s"/>
+  <use href="#glow" x="440" style="animation-delay: -0.6s"/>
+  <use href="#glow" x="360" style="animation-delay: -0.5s"/>
+  <use href="#glow" x="280" style="animation-delay: -0.4s"/>
+  <use href="#glow" x="200" style="animation-delay: -0.3s"/>
+  <use href="#glow" x="120" style="animation-delay: -0.2s"/>
+ </g>
+ <g transform="translate(191 33) scale(.76) skewX(-6)" stroke-linejoin="round">
+  <path stroke="#08080a" stroke-width="8" fill="none" d="M0 0H39L68 64L97 0H136L87 100H49Z M166 0H236Q260 0 260 24V76Q260 100 236 100H166Q142 100 142 76V24Q142 0 166 0ZM182 26Q176 26 176 32V68Q176 74 182 74H220Q226 74 226 68V32Q226 26 220 26Z M272 0H306V100H272Z M430 0H342Q318 0 318 24V76Q318 100 342 100H430V74H358Q352 74 352 68V32Q352 26 358 26H430Z M434 0H475L501 38L527 0H568L518 66V100H484V66Z"/>
+  <path fill="url(#chrome)" fill-rule="evenodd" stroke="#f4f4fa" stroke-width="1.6" d="M0 0H39L68 64L97 0H136L87 100H49Z M166 0H236Q260 0 260 24V76Q260 100 236 100H166Q142 100 142 76V24Q142 0 166 0ZM182 26Q176 26 176 32V68Q176 74 182 74H220Q226 74 226 68V32Q226 26 220 26Z M272 0H306V100H272Z M430 0H342Q318 0 318 24V76Q318 100 342 100H430V74H358Q352 74 352 68V32Q352 26 358 26H430Z M434 0H475L501 38L527 0H568L518 66V100H484V66Z"/>
+ </g>
+</svg>

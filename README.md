@@ -203,4 +203,9 @@ git tag vX.Y.Z && git push origin main vX.Y.Z
 
 ## License
 
-[MIT](LICENSE). Not affiliated with Knight Industries.
+[MIT](LICENSE).  
+Not affiliated with Knight Industries.
+
+<p align="center">
+  <img src="docs/scanner.svg" alt="Voicy, with KITT's red scanner sweeping behind" width="800">
+</p>
