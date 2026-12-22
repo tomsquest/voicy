@@ -35,6 +35,7 @@
   //   {"run": "murmure --transcription"}     a shell command
   //   {"keys": "ctrl+enter"}                 keys, in the window in front
   // - min_confidence: optional, for this command only.
+  // - notification_text: optional, what voicy shows, in place of e.g. "Switch to Firefox".
   //
   // For example:
   //   {

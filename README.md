@@ -78,6 +78,12 @@ It obeyed by mistake, or missed a command? See [Debug](docs/debug.md).
     // Switch to an app, by its desktop file id
     { "trigger": ["kit claude"], "actions": [{ "switch": "com.anthropic.Claude" }] },
     { "trigger": ["kit firefox"], "actions": [{ "switch": "firefox" }] },
+    // Its second tab. Voicy shows "Second tab", in place of "Switch to Firefox"
+    {
+      "trigger": ["kit onglet deux"],
+      "notification_text": "Second tab",
+      "actions": [{ "switch": "firefox" }, { "keys": "alt+2" }]
+    },
     { "trigger": ["kit terminal"], "actions": [{ "switch": "com.mitchellh.ghostty" }] },
     { "trigger": ["kit code"], "actions": [{ "switch": "jetbrains-idea" }] },
 

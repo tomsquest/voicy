@@ -84,6 +84,13 @@ fn dir<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<PathB
     Ok(Some(dir))
 }
 
+/// Trimmed; `None` when blank.
+fn text<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    let text = text.trim();
+    Ok((!text.is_empty()).then(|| text.into()))
+}
+
 fn confidence<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
     let confidence = f64::deserialize(deserializer)?;
     if !(0.0..=1.0).contains(&confidence) {
@@ -121,6 +128,11 @@ pub struct Command {
     #[serde(default, deserialize_with = "own_confidence")]
     #[schemars(with = "f64", range(min = 0, max = 1))]
     pub min_confidence: Option<f64>,
+    /// What voicy shows on this command, e.g. "Second tab". Default: what its first
+    /// action does, e.g. "Switch to Firefox".
+    #[serde(default, deserialize_with = "text")]
+    #[schemars(with = "String")]
+    pub notification_text: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -498,6 +510,17 @@ mod tests {
         .unwrap();
         let confidences = [0, 1].map(|i| config.min_confidence(i));
         assert!(confidences[0] < 0.61 && confidences[1] > 0.94);
+    }
+
+    #[test]
+    fn a_blank_notification_text_is_none() {
+        let text = |text: &str| {
+            let actions = r#""actions": [{"keys": "enter"}]"#;
+            let config = command(&format!("{actions}, \"notification_text\": \"{text}\""));
+            config.unwrap().commands.remove(0).notification_text
+        };
+        assert_eq!(text(" Second tab "), Some("Second tab".into()));
+        assert_eq!(text(" "), None);
     }
 
     #[test]

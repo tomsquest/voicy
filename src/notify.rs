@@ -175,12 +175,13 @@ fn closer(kwin: Kwin) -> mpsc::Sender<()> {
     tx
 }
 
-/// A command's icon, and what its first action does: "Switch to Firefox", with
-/// the desktop file's Name and Icon; "Open github.com", with the browser's icon.
+/// A command's icon, and its text, or else what its first action does: "Switch to
+/// Firefox", with the desktop file's Name and Icon; "Open github.com", with the
+/// browser's icon.
 fn shown(command: &Command, browser: Option<&str>) -> (String, String) {
     let icon =
         |entry: &str, default: &str| entry_key(entry, "Icon").unwrap_or_else(|| default.into());
-    match &command.actions[0] {
+    let (icon, action) = match &command.actions[0] {
         Action::Switch(app) => {
             let entry = desktop_entry(app).unwrap_or_default();
             let name = entry_key(&entry, "Name").unwrap_or_else(|| app.clone());
@@ -201,7 +202,8 @@ fn shown(command: &Command, browser: Option<&str>) -> (String, String) {
             ("system-run".into(), format!("Run {program}"))
         }
         Action::Keys(chord) => ("input-keyboard".into(), format!("Press {chord}")),
-    }
+    };
+    (icon, command.notification_text.clone().unwrap_or(action))
 }
 
 /// The URL's host, without "www.": "github.com".
@@ -289,6 +291,7 @@ mod tests {
             trigger: vec!["git hub".into()],
             actions: vec![action],
             min_confidence: None,
+            notification_text: None,
         }
     }
 
@@ -326,5 +329,15 @@ mod tests {
     fn a_shell_command_shows_its_program() {
         let command = command(Action::Run("murmure --transcription".into()));
         assert_eq!(shown(&command, None).1, "Run murmure");
+    }
+
+    #[test]
+    fn a_command_shows_its_own_text() {
+        let mut command = command(Action::Open("https://github.com".into()));
+        command.notification_text = Some("My code".into());
+        assert_eq!(
+            shown(&command, None),
+            ("internet-web-browser".into(), "My code".into())
+        );
     }
 }
