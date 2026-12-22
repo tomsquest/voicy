@@ -23,8 +23,8 @@
   "notifications": true,
 
   // Where to record what voicy decodes: your speech, kept until you delete it.
-  // Empty: off. See https://github.com/tomsquest/voicy/blob/main/docs/debug.md
-  "record_dir": "",
+  // Off by default. See https://github.com/tomsquest/voicy/blob/main/docs/debug.md
+  // "record_dir": "/tmp/voicy",
 
   // The commands:
   // - trigger: the phrases you say, in words of the French model's vocabulary.

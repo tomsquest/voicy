@@ -67,30 +67,39 @@ It obeyed by mistake, or missed a command? See [Debug](docs/debug.md).
 `~/.config/voicy/config.jsonc`. Mine, more or less:
 
 ```jsonc
-"commands": [
-  // Switch to an app, by its desktop file id
-  { "trigger": ["kit claude"], "actions": [{ "switch": "com.anthropic.Claude" }] },
-  { "trigger": ["kit firefox"], "actions": [{ "switch": "firefox" }] },
-  { "trigger": ["kit terminal"], "actions": [{ "switch": "com.mitchellh.ghostty" }] },
-  { "trigger": ["kit code"], "actions": [{ "switch": "jetbrains-idea" }] },
+{
+  // How sure voicy must be of each word, from 0 to 1. `voicy learn` finds yours
+  "min_confidence": 0.6,
 
-  // Open a page. "gchat" isn't a word the model knows: spell it as it sounds
-  { "trigger": ["kit g tchat", "kit g chatte"], "actions": [{ "open": "https://chat.google.com" }] },
+  // Show what a command does, e.g. "Switch to Firefox". Errors always show
+  "notifications": true,
 
-  // Several actions: go to Claude, then dictate
-  {
-    "trigger": ["kit write"],
-    "actions": [{ "switch": "com.anthropic.Claude" }, { "run": "murmure --transcription" }]
-  },
+  "commands": [
+    // Switch to an app, by its desktop file id
+    { "trigger": ["kit claude"], "actions": [{ "switch": "com.anthropic.Claude" }] },
+    { "trigger": ["kit firefox"], "actions": [{ "switch": "firefox" }] },
+    { "trigger": ["kit terminal"], "actions": [{ "switch": "com.mitchellh.ghostty" }] },
+    { "trigger": ["kit code"], "actions": [{ "switch": "jetbrains-idea" }] },
 
-  // Press keys. Harmful by mistake: voicy must be surer
-  { "trigger": ["kit close"], "min_confidence": 0.95, "actions": [{ "keys": "alt+f4" }] }
-]
+    // Open a page. "gchat" isn't a word the model knows: spell it as it sounds
+    { "trigger": ["kit g tchat", "kit g chatte"], "actions": [{ "open": "https://chat.google.com" }] },
+
+    // Several actions: go to Claude, then dictate
+    {
+      "trigger": ["kit write"],
+      "actions": [{ "switch": "com.anthropic.Claude" }, { "run": "murmure --transcription" }]
+    },
+
+    // Press keys. Harmful by mistake: voicy must be surer
+    { "trigger": ["kit close"], "min_confidence": 0.95, "actions": [{ "keys": "alt+f4" }] }
+  ]
+}
 ```
 
-Three settings besides: `min_confidence`, how sure voicy must be, `notifications`
-and `record_dir`. To choose the microphone, use the desktop's sound settings, while
-voicy listens. Not a Bluetooth headset's: music would sound like a phone call.
+One more setting, `record_dir`, is there to [debug](docs/debug.md#replay-a-mistake).
+
+To choose the microphone, use the desktop's sound settings, while voicy listens.
+Not a Bluetooth headset's: music would sound like a phone call.
 
 Your editor completes and explains every option, thanks to the `schema.json` next to it.
 
