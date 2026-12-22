@@ -1,0 +1,18 @@
+#!/bin/sh
+set -e
+
+[ "$1" = remove ] && [ -d /run/systemd/system ] || exit 0
+
+for dir in /run/user/*; do
+    user() { systemctl --user --machine="${dir##*/}@" --quiet "$@"; }
+    # Not a voicy that `voicy install` put in the home directory.
+    unit=$(user show --property=FragmentPath --value voicy.service) || continue
+    pid=$(user show --property=MainPID --value voicy.service) || continue
+    # Masked while it ran, it still runs, but its unit is the mask. An upgrade
+    # may have deleted the binary that runs: "/usr/bin/voicy (deleted)".
+    case "$unit $(readlink "/proc/$pid/exe")" in
+        "/usr/lib/systemd/user/voicy.service "* | *" /usr/bin/voicy"*)
+            user stop voicy.service || true
+            ;;
+    esac
+done

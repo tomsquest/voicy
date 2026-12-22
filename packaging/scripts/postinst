@@ -1,0 +1,49 @@
+#!/bin/sh
+set -e
+
+[ "$1" = configure ] || exit 0
+
+udevadm control --reload-rules || true
+udevadm trigger --property-match=DEVNAME=/dev/uinput || true
+
+# As dh_installsystemduser does: enabled for everyone on the first install, then
+# as the administrator left it.
+if deb-systemd-helper --quiet --user was-enabled voicy.service; then
+    deb-systemd-helper --user enable voicy.service >/dev/null || true
+else
+    deb-systemd-helper --user update-state voicy.service >/dev/null || true
+fi
+
+# An upgrade leaves a voicy that its user stopped as it is.
+verb=start
+if [ -e /run/voicy-upgrade ]; then
+    verb=try-restart
+    rm /run/voicy-upgrade
+fi
+
+[ -d /run/systemd/system ] || exit 0
+
+# The administrator may forbid packages to start services: 101 says so.
+policy=0
+if [ -x /usr/sbin/policy-rc.d ]; then
+    /usr/sbin/policy-rc.d voicy.service "${verb#try-}" || policy=$?
+fi
+
+for dir in /run/user/*; do
+    uid=${dir##*/}
+    user() { systemctl --user --machine="$uid@" --quiet "$@"; }
+    user daemon-reload || continue
+    # Not a voicy that `voicy install` put in the home directory, nor a mask.
+    unit=$(user show --property=FragmentPath --value voicy.service) || continue
+    if [ "$policy" != 101 ] && [ "$unit" = /usr/lib/systemd/user/voicy.service ]; then
+        if [ "$verb" = try-restart ] ||
+            { user is-active graphical-session.target && user is-enabled voicy.service; }; then
+            user "$verb" voicy.service || true
+        fi
+    fi
+    home=$(getent passwd "$uid" | cut -d: -f6)
+    if [ -e "$home/.local/bin/voicy" ]; then
+        echo "voicy: $home/.local/bin/voicy hides this package's voicy." \
+            "To have the package take over, run as that user: /usr/bin/voicy install"
+    fi
+done

@@ -12,6 +12,10 @@ lint:
 test:
     cargo test --quiet
 
+# The Debian package, into target/debian. Needs `cargo install cargo-deb`.
+deb:
+    cargo deb
+
 # From the voice to the action, on the recordings of tests/e2e.
 e2e:
     cargo test --quiet --test e2e

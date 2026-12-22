@@ -3,7 +3,28 @@ name = "voicy"
 version = "1.7.0"
 edition = "2024"
 description = "Always-on voice app switcher: say \"go terminal\", get the terminal"
+license = "MIT"
+repository = "https://github.com/tomsquest/voicy"
 publish = false
+
+[package.metadata.deb]
+maintainer = "Thomas Queste <tom@tomsquest.com>"
+copyright = "2026, Thomas Queste"
+license-file = "LICENSE"
+section = "utils"
+extended-description = """\
+Listens to the microphone all the time, and does what each command asks for: \
+switch to an app, open a web page, run a shell command, press keys. \
+For KDE Plasma 6. It downloads its French speech model on its first run."""
+# libstdc++6: for libvosk, loaded at run time.
+depends = "$auto, libstdc++6, pipewire-bin, curl, unzip, xdg-utils, kde-cli-tools, plasma-workspace (>= 4:6)"
+maintainer-scripts = "packaging/scripts"
+assets = [
+  ["target/release/voicy", "usr/bin/", "755"],
+  ["packaging/voicy.service", "usr/lib/systemd/user/", "644"],
+  ["packaging/60-voicy-uinput.rules", "usr/lib/udev/rules.d/", "644"],
+  ["README.md", "usr/share/doc/voicy/", "644"],
+]
 
 [dependencies]
 earshot = "2"

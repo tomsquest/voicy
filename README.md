@@ -53,15 +53,27 @@ stays muted.
 
 ## Install
 
-Download `voicy-x86_64-linux` from the
-[releases](https://github.com/tomsquest/voicy/releases), then:
+From the [releases](https://github.com/tomsquest/voicy/releases), download one of:
 
-```bash
-chmod +x voicy-x86_64-linux
-./voicy-x86_64-linux install  # copies it to ~/.local/bin/voicy, runs it with each desktop session
-```
+- **The Debian package**, `voicy_<version>_amd64.deb`, for Ubuntu and Debian:
 
-To update, do the same with the new binary. Then:
+  ```bash
+  sudo apt install ./voicy_*_amd64.deb
+  ```
+
+  It starts voicy, now and with each desktop session, of every user; and lets
+  the user in front of the screen write to `/dev/uinput`, for `keys`. If you had
+  installed the binary, it goes on hiding the package's voicy until you run
+  `/usr/bin/voicy install`.
+
+- **The binary**, `voicy-x86_64-linux`, for any distribution, without root:
+
+  ```bash
+  chmod +x voicy-x86_64-linux
+  ./voicy-x86_64-linux install  # copies it to ~/.local/bin/voicy, runs it with each desktop session
+  ```
+
+To update, do the same with the new version. Then:
 
 ```bash
 voicy                         # help: all the commands
@@ -70,7 +82,7 @@ voicy doctor                  # what's wrong, and how to fix it
 voicy logs                    # follow its log
 voicy stop                    # or start, restart: the service
 voicy command list            # what you can say
-voicy uninstall               # undo
+voicy uninstall               # undo; the package: sudo apt remove voicy
 ```
 
 Needs KDE Plasma 6 on Linux x86_64 (glibc 2.35 or later).
@@ -81,7 +93,7 @@ The first run downloads libvosk and the French model (about 50 MB) into
 ## Models backup
 
 The [models-2026-12](https://github.com/tomsquest/voicy/releases/tag/models-2026-12)
-release keeps copies of libvosk and of five models, the two voicy uses included:
+release keeps copies of libvosk and of four models, the two voicy uses included:
 voicy downloads from it when their site fails. While this repository is private,
 that needs [gh](https://cli.github.com), logged in.
 
@@ -130,14 +142,8 @@ voicy writes `schema.json` next to the config: with it, an editor completes the
 options, describes them, and checks them. IntelliJ and VS Code need nothing
 else; Vim needs a JSON language server (`jsonls`).
 
-`keys` needs write access to `/dev/uinput`. If voicy warns that it has none, run
-this, then start voicy again:
-
-```bash
-echo 'KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/60-voicy-uinput.rules
-sudo udevadm control --reload-rules
-sudo udevadm trigger --property-match=DEVNAME=/dev/uinput
-```
+`keys` needs write access to `/dev/uinput`, which the Debian package gives. If
+voicy warns that it has none, `voicy doctor` prints the commands to run.
 
 voicy warns about phrases it can't hear: the model doesn't know their words. It
 doesn't know "KITT", for one, but "kit" sounds the same. Any other first word

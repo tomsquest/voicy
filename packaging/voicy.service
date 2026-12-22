@@ -1,0 +1,15 @@
+[Unit]
+Description=voicy: switch apps by voice
+PartOf=graphical-session.target
+After=graphical-session.target
+# The login screen has a session too: never listen there.
+ConditionUser=!@system
+
+[Service]
+ExecStart=/usr/bin/voicy run
+ExecReload=kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

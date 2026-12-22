@@ -27,7 +27,8 @@ shell command, or press keys.
 
 The service, which listens in the background:
   install [--yes]       copy voicy to ~/.local/bin, and have the service run it
-                        with each desktop session
+                        with each desktop session; voicy's Debian package
+                        needs it only to replace such a copy
   uninstall [--yes]     remove the service
   start, stop, restart  control the service; to only pause voicy, use its tray
                         icon

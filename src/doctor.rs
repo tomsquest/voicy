@@ -16,16 +16,30 @@ use zbus::Connection;
 use crate::config::{self, Action, Config, NotificationKind};
 use crate::kwin::Kwin;
 use crate::notify::{self, has_owner};
+use crate::service::Installed;
 use crate::{audio, open, service, switch, sys, vosk};
 
 /// How long the microphone is listened to.
 const LISTEN: Duration = Duration::from_secs(1);
 
-const UINPUT_FIX: &str = "\
-echo 'KERNEL==\"uinput\", SUBSYSTEM==\"misc\", OPTIONS+=\"static_node=uinput\", TAG+=\"uaccess\"' | sudo tee /etc/udev/rules.d/60-voicy-uinput.rules
-sudo udevadm control --reload-rules
-sudo udevadm trigger --property-match=DEVNAME=/dev/uinput
-then restart voicy: voicy restart";
+/// The package's rule, for who installed the binary.
+fn uinput_fix() -> String {
+    let rule = include_str!("../packaging/60-voicy-uinput.rules")
+        .lines()
+        .find(|line| !line.starts_with('#'))
+        .unwrap_or_default();
+    let write = if Path::new("/usr/lib/udev/rules.d/60-voicy-uinput.rules").exists() {
+        String::new()
+    } else {
+        format!("echo '{rule}' | sudo tee /etc/udev/rules.d/60-voicy-uinput.rules\n")
+    };
+    format!(
+        "{write}\
+         sudo udevadm control --reload-rules\n\
+         sudo udevadm trigger --property-match=DEVNAME=/dev/uinput\n\
+         then restart voicy: voicy restart"
+    )
+}
 
 pub fn run(path: &Path) -> Result<(), String> {
     let mut report = Report::new();
@@ -317,7 +331,7 @@ fn actions(report: &mut Report, config: &Config) {
     if config.any_action(|action| matches!(action, Action::Keys(_))) {
         match std::fs::OpenOptions::new().write(true).open("/dev/uinput") {
             Ok(_) => report.ok("keys: /dev/uinput"),
-            Err(e) => report.problem(&format!("keys: /dev/uinput: {e}"), UINPUT_FIX),
+            Err(e) => report.problem(&format!("keys: /dev/uinput: {e}"), &uinput_fix()),
         }
     }
 }
@@ -459,9 +473,18 @@ fn microphone(report: &mut Report, config: Option<&Config>) {
 
 /// `bus`: whether there is a session bus, to ask voicy what it does.
 fn service(report: &mut Report, bus: bool) {
-    let unit = match service::installed_unit() {
-        Ok(Some(unit)) => unit,
-        Ok(None) => {
+    let mut put_back = "voicy install puts voicy back";
+    let unit = match service::installed() {
+        Ok(Installed::Home(unit)) => unit,
+        Ok(Installed::Packaged(unit)) => {
+            put_back = "sudo apt install --reinstall voicy puts voicy back";
+            unit
+        }
+        Ok(Installed::Masked) => {
+            report.warn("masked", "voicy install enables it again");
+            return;
+        }
+        Ok(Installed::Missing) => {
             report.warn(
                 "not installed",
                 "voicy install runs voicy with each desktop session",
@@ -473,6 +496,14 @@ fn service(report: &mut Report, bus: bool) {
             return;
         }
     };
+    let hiding = service::hiding_package().unwrap_or_default();
+    let hiding: Vec<String> = hiding.iter().map(|path| tilde(path)).collect();
+    if !hiding.is_empty() {
+        report.warn(
+            &format!("the package's voicy is hidden by {}", hiding.join(" and ")),
+            "to use the package's, which apt updates: /usr/bin/voicy install",
+        );
+    }
     match service::binary(&unit) {
         None => report.problem("installed, for an older voicy", "voicy install updates it"),
         Some(binary) => match version(&binary) {
@@ -487,10 +518,7 @@ fn service(report: &mut Report, bus: bool) {
                     );
                 }
             }
-            Err(why) => report.problem(
-                &format!("{}: {why}", binary.display()),
-                "voicy install puts voicy back",
-            ),
+            Err(why) => report.problem(&format!("{}: {why}", binary.display()), put_back),
         },
     }
     if !service::enabled() {

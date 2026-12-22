@@ -1,0 +1,2 @@
+# Lets the user in front of the screen write to /dev/uinput: voicy's "keys".
+KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", TAG+="uaccess"

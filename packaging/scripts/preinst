@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+
+# For postinst, which can't tell an upgrade from an install after a remove.
+if [ "$1" = upgrade ]; then
+    touch /run/voicy-upgrade
+fi
