@@ -1,0 +1,25 @@
+// The commands said in the recordings: the user's, with several first words, and
+// the hard cases. The other settings are the default config's. Only `switch` and
+// `open`: the test fakes no other action.
+{
+  "min_confidence": 0.6,
+  "commands": [
+    // They sound alike.
+    { "trigger": ["go claude", "kit claude"], "actions": [{ "switch": "com.anthropic.Claude" }] },
+    { "trigger": ["go code", "kit code"], "actions": [{ "switch": "jetbrains-idea" }] },
+    { "trigger": ["go terminal", "kit terminal"], "actions": [{ "switch": "com.mitchellh.ghostty" }] },
+    // The start of another command: voicy must wait for what follows.
+    { "trigger": ["kit firefox", "jarvis firefox"], "actions": [{ "switch": "firefox" }] },
+    { "trigger": ["kit firefox privé"], "actions": [{ "open": "https://private.example.com" }] },
+    { "trigger": ["kit copilote"], "actions": [{ "switch": "GitHub Copilot" }] },
+    // Not in the model's vocabulary: spelled as it sounds.
+    { "trigger": ["kit g tchat"], "actions": [{ "open": "https://chat.google.com" }] },
+    {
+      // Long, and harmful by mistake: voicy must be surer, and hear it whole.
+      "trigger": ["kit ferme la fenêtre"],
+      "min_confidence": 0.8,
+      "listen": { "while_speaking": false },
+      "actions": [{ "open": "https://close.example.com" }]
+    }
+  ]
+}

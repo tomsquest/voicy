@@ -268,7 +268,7 @@ impl Display for Tally {
     }
 }
 
-/// What each step of a response took.
+/// What steps took: a response's, or a session's.
 #[derive(Default)]
 pub struct Steps(Vec<(&'static str, Duration)>);
 
@@ -279,10 +279,24 @@ impl Steps {
 
     /// Runs `step`, and adds what it took.
     pub fn time<T>(&mut self, name: &'static str, step: impl FnOnce() -> T) -> T {
-        let started = Instant::now();
-        let result = step();
-        self.add(name, started.elapsed());
+        let (result, took) = timed(step);
+        self.add(name, took);
         result
+    }
+
+    /// Adds to what `name` already took.
+    pub fn sum(&mut self, name: &'static str, took: Duration) {
+        match self.0.iter_mut().find(|(other, _)| *other == name) {
+            Some((_, total)) => *total += took,
+            None => self.add(name, took),
+        }
+    }
+
+    pub fn took(&self, name: &str) -> Duration {
+        (self.0.iter())
+            .filter(|(other, _)| *other == name)
+            .map(|&(_, took)| took)
+            .sum()
     }
 
     /// `response=106ms silence=48ms decode=58ms`, `total` being the name of the
@@ -299,6 +313,13 @@ impl Steps {
             .collect::<Vec<_>>()
             .join(" ")
     }
+}
+
+/// What `step` gives, and what it took.
+pub fn timed<T>(step: impl FnOnce() -> T) -> (T, Duration) {
+    let started = Instant::now();
+    let result = step();
+    (result, started.elapsed())
 }
 
 /// The settings that decide what is obeyed.

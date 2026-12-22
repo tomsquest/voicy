@@ -2,7 +2,7 @@ pre-commit:
   commands:
     check:
       glob:
-        - "*.{rs,toml,lock,wav,svg}"
+        - "*.{rs,toml,lock,wav,svg,json,jsonc}"
         - "justfile"
         - "lefthook.yml"
       run: just fmt check

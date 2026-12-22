@@ -239,7 +239,7 @@ To list your commands ignored for their voice, say:
 `journalctl --user -u voicy | grep "other voice"`.
 
 When voicy starts to listen, the log says the settings in effect; when it stops,
-how many speeches ended each way.
+how many speeches ended each way, and what each step took in all.
 
 ## Replay a false positive
 
@@ -255,10 +255,8 @@ For `voicy replay` and `voicy learn`, rename the recordings voicy got wrong:
 `action` to `none` for a command nobody said; `none_...`, `unsure_...`,
 `other-voice_...` or `dropped_...` to `said_kit-claude` for one it missed.
 
-To make a false positive a regression test, copy its WAV into
-`tests/recordings/`, and add it to `RECORDINGS` in `src/main.rs`, with
-`"no match "`. The test expects one segment per file: cut the context if
-it holds other speech.
+To make a regression test of a false positive, or of a command missed, copy its
+WAV into `tests/e2e/recordings/`, named as for `voicy replay`.
 
 ## Develop
 
@@ -272,7 +270,21 @@ the model, so it needs the network; `LEFTHOOK=0 git commit` skips the hook).
 
 ```bash
 just check    # what CI runs: format check, lint, test
+just e2e      # the end-to-end test alone, from the voice to the action
+just record   # adds recordings of your voice to it (5 minutes)
+just profile  # what each step takes: time, CPU, RAM, IO (a minute)
 ```
+
+The end-to-end test (`tests/e2e.rs`) runs the real `voicy run` on recordings of
+the user's voice, as its microphone, and checks what it asks of the desktop:
+their commands, `talk.txt` read aloud, full of sentences that sound like
+commands, and commands in another voice. It needs no microphone, and no KDE: the
+microphone, KWin and Plasma are fake. So it doesn't tell whether KWin then raises
+the window. The recordings, the config and the voice learnt are in `tests/e2e`:
+it doesn't read yours.
+
+`just profile` plays some of them at the speed of speech, with and without
+`only_my_voice`.
 
 CI runs `just check` on each push. To release, set the version in Cargo.toml,
 then push a matching tag (`git tag v1.0.0 && git push origin v1.0.0`): the

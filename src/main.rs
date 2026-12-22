@@ -37,7 +37,7 @@ use cli::Mode;
 use config::Config;
 use eager::{Eager, Look};
 use filter::Rejection;
-use log::{Line, Noises, Outcome, Steps, Tally};
+use log::{Line, Noises, Outcome, Steps, Tally, timed};
 use notify::{Alerts, Notifier};
 use paused::Paused;
 use record::Recorder;
@@ -101,7 +101,8 @@ fn show_config(path: &Path) -> Result<(), String> {
 struct Stats {
     segments: usize,
     decisions: u32,
-    deciding: Duration,
+    /// What each step took, all speeches together.
+    steps: Steps,
     tally: Tally,
 }
 
@@ -119,11 +120,12 @@ impl Stats {
         };
         format!(
             "heard {} in {wall:.0} s ({})\n\
-             used {cpu:.1} s of CPU{share}, {} ms per decoding, {} MB of RAM at most",
+             used {cpu:.1} s of CPU{share}, {} ms per decoding, {} MB of RAM at most | {}",
             sys::plural(self.segments, "sound"),
             self.tally,
-            (self.deciding / self.decisions.max(1)).as_millis(),
-            peak_memory_kb() / 1024
+            (self.steps.took("decode") / self.decisions.max(1)).as_millis(),
+            peak_memory_kb() / 1024,
+            self.steps.measures("steps")
         )
     }
 }
@@ -393,7 +395,8 @@ impl<'a> Ears<'a> {
         if let Some(recorder) = &mut self.recorder {
             recorder.push(frame);
         }
-        let speech_prob = self.detector.predict(&frame[..]).as_f32();
+        let (speech_prob, took) = timed(|| self.detector.predict(&frame[..]).as_f32());
+        self.stats.steps.sum("detect", took);
         let (early_silence, end_silence) =
             (self.segmenter.early_silence(), self.segmenter.end_silence());
         let (moment, segment) = self.segmenter.push(frame, speech_prob)?;
@@ -432,7 +435,8 @@ impl<'a> Ears<'a> {
                 Duration::ZERO
             }
             Moment::Speech | Moment::Quiet => {
-                self.vosk.follow(&segment.samples);
+                let ((), took) = timed(|| self.vosk.follow(&segment.samples));
+                self.stats.steps.sum("follow", took);
                 return None;
             }
             Moment::Pause => early_silence,
@@ -441,21 +445,21 @@ impl<'a> Ears<'a> {
         // What each step took, after the end of speech.
         let mut steps = Steps::default();
         steps.add("silence", silence);
-        let deciding = Instant::now();
-        let decision = self.vosk.decide(&segment.samples);
-        let decode = deciding.elapsed();
-        steps.add("decode", decode);
+        let (decision, took) = timed(|| self.vosk.decide(&segment.samples));
+        steps.add("decode", took);
+        self.stats.steps.sum("decode", took);
         self.stats.decisions += 1;
-        self.stats.deciding += decode;
         if !(self.respond).answers(moment, segment.speech, &decision, &mut self.eager) {
             return None;
         }
         let voice = if self.respond.heard(&decision).is_none() {
             Voice::Unchecked
         } else {
-            steps.time("voiceprint", || {
-                (self.voices).whose(&decision, &segment.samples, &mut self.vosk)
-            })
+            let (voice, took) =
+                timed(|| (self.voices).whose(&decision, &segment.samples, &mut self.vosk));
+            steps.add("voiceprint", took);
+            self.stats.steps.sum("voiceprint", took);
+            voice
         };
         if !ended && !voice.obeyed() {
             // Not yet: the more speech, the surer whose voice it is.
@@ -505,7 +509,10 @@ impl<'a> Ears<'a> {
             Rejection::Long { max } => (false, segment.start(max)),
             Rejection::Close { .. } | Rejection::Short => (true, &segment.samples[..]),
         };
-        let decision = (self.vosk.forget()).unwrap_or_else(|| self.vosk.decide(samples));
+        let (decision, took) =
+            timed(|| (self.vosk.forget()).unwrap_or_else(|| self.vosk.decide(samples)));
+        self.stats.steps.sum("decode", took);
+        self.stats.decisions += 1;
         let config = self.respond.config;
         let command = decision.starts_with.map(|i| &config.commands[i]);
         let outcome = command.map_or(Outcome::Rejected(rejection), |command| {
@@ -513,7 +520,9 @@ impl<'a> Ears<'a> {
         });
         self.stats.tally.add(outcome);
         let voice = if command.is_some() {
-            self.voices.whose(&decision, samples, &mut self.vosk)
+            let (voice, took) = timed(|| (self.voices).whose(&decision, samples, &mut self.vosk));
+            self.stats.steps.sum("voiceprint", took);
+            voice
         } else {
             Voice::Unchecked
         };

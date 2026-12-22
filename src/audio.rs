@@ -9,7 +9,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
 
-use crate::segmenter::{FRAME, Frame, SAMPLE_RATE};
+use crate::segmenter::{FRAME, FRAME_DURATION, Frame, SAMPLE_RATE};
 
 /// An open microphone.
 pub struct Microphone<F> {
@@ -175,12 +175,20 @@ fn capture<S: Fn() -> bool>(mut command: Command, stop: S) -> std::io::Result<Fr
     });
     thread::spawn(move || {
         let mut bytes = [0; 2 * FRAME];
+        let mut lost = 0;
         while stdout.read_exact(&mut bytes).is_ok() {
             let mut frame = [0; FRAME];
             for (sample, pair) in frame.iter_mut().zip(bytes.as_chunks().0) {
                 *sample = i16::from_ne_bytes(*pair);
             }
-            let _ = tx.try_send(Ok(frame)); // drop frames if the reader stalls
+            // Lost if the reader stalls.
+            if tx.try_send(Ok(frame)).is_err() {
+                lost += 1;
+            } else if lost > 0 {
+                let ms = (FRAME_DURATION * lost).as_millis();
+                eprintln!("warning: too slow: lost {ms} ms of sound");
+                lost = 0;
+            }
         }
         let why = last_line.join().ok().flatten();
         let why = why.map_or_default(|why| format!(": {why}"));

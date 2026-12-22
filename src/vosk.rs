@@ -45,8 +45,9 @@ const BACKUP: &str = "models-2026-12";
 /// second. Half of it is too short for some.
 const PRINTED: usize = SAMPLE_RATE as usize;
 /// Vosk counts only the speech, not the silence around it: a speech still too
-/// short is repeated more, up to less than this.
-const MOST_PRINTED: usize = 16 * PRINTED;
+/// short is repeated more, up to less than this. More takes voicy, deaf
+/// meanwhile, up to 2 s, and hears no more commands.
+const MOST_PRINTED: usize = 8 * PRINTED;
 
 #[expect(clippy::cast_precision_loss, reason = "16000 is exact in f32")]
 const RATE: c_float = SAMPLE_RATE as c_float;

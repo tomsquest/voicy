@@ -1,0 +1,25 @@
+À lire à voix haute pendant la minute de parole, comme on parle à un collègue.
+
+D'abord une ligne à la fois, avec une seconde de silence entre deux. Ces
+phrases ressemblent à des commandes : voicy ne doit obéir à aucune.
+
+Bon, on fait comme ça.
+Il quitte Claude à midi.
+Du coup, j'ai lancé le terminal.
+Qui te l'a dit, Claude ?
+Un gros plus, ça.
+L'équipe code encore.
+Ouvre Firefox, pour voir.
+On est quittes, c'est terminé.
+Beaucoup de clous dans cette planche.
+Quitte à fermer la fenêtre.
+Mon copilote dort encore.
+Gros code, gros problème.
+
+Puis d'une traite, sans s'arrêter, jusqu'à la fin de la minute :
+
+Ce matin j'ai ouvert Firefox pour lire la météo, puis le terminal pour lancer
+les tests, et comme le code ne compilait pas, j'ai demandé à Claude de regarder
+pendant que je préparais un café. Il pleuvait, alors j'ai pris le train au lieu
+du vélo, et j'ai passé le trajet à regarder les champs, les vaches et les
+clochers, en pensant à ce que j'allais cuisiner le soir.

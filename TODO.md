@@ -3,7 +3,6 @@
 Open ideas, not a plan: the most important first. Delete an item once done or dropped.
 
 1. Rewrite the README
-2. Review the end-to-end tests, from the voice to the action: are there any that go all the way, on the user's own voice, enough of them, and good enough? What do they leave uncovered? Passing should mean that voicy works well with this microphone and this config
 
 ## Maybe one day
 
