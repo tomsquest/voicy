@@ -2,14 +2,14 @@
 
 Open ideas, not a plan: the most important first. Delete an item once done or dropped.
 
-1. Rewrite the README
+1. Streamline config: do we need really all the options?
+2. Complete profiling again to squeeze some more perfs
 
 ## Maybe one day
 
 - Support other languages than French
 - Support other platform that KDE
-- `only_in`: a command obeyed only when a given app is in front ("layout split" in the terminal)
-- Go to a page already open ("go github", "go chat"), rather than open it again: raise its window, and its tab in the browser. KWin sees windows, not tabs: needs a browser extension, or a web app installed in a window of its own
+- Go to a page already open ("kit github", "kit chat"), rather than open it again: raise its window, and its tab in the browser. KWin sees windows, not tabs: needs a browser extension, or a web app installed in a window of its own
 
 ## Waiting for others
 

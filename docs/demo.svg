@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="400" viewBox="0 0 800 400">
+ <title>"Kit, terminal" brings the terminal up; a conversation is ignored; "Kit, turbo boost" isn't a command</title>
+ <!-- One 20 s loop, three scenes: 0 to 7 s, 7 to 13 s, 13 to 20 s. Without animation: the end of the first. -->
+ <style>
+  text { font-family: "Noto Sans", "Segoe UI", Helvetica, Arial, sans-serif; fill: #eee; text-anchor: middle }
+  .mono { font-family: "Noto Sans Mono", Menlo, Consolas, monospace; font-size: 13px; text-anchor: start }
+  .say { font-size: 20px; font-style: italic }
+  .chip text { font-size: 14px; font-weight: bold }
+  .chip .sub { font-size: 11px; font-weight: normal }
+  .chip rect { fill: var(--fill, #17171a); stroke: var(--line, #444) }
+  .chip text { fill: var(--text, #888) }
+  .ok { --fill: #0d3320; --line: #3dff8f; --text: #b8ffd6 }
+  .no { --fill: #4a0c08; --line: #ff3b2f; --text: #ffd0cc }
+  .bar { fill: #ff2a1f; transform-origin: 0 155px; animation: talk ease-in-out infinite alternate }
+  .speak { transform: scaleY(.07); transform-origin: 0 155px }
+  .scan { animation: scan 1.25s ease-in-out infinite alternate }
+  .say-b, .say-c, .filter-no, .vosk-no, .log-b, .log-c, .reply { opacity: 0 }
+  .say-a { animation: say-a 20s linear infinite }
+  .say-b { animation: say-b 20s linear infinite }
+  .say-c { animation: say-c 20s linear infinite }
+  .mic { animation: mic 20s linear infinite }
+  .vad { animation: vad 20s linear infinite }
+  .filter { animation: filter 20s linear infinite }
+  .filter-no, .log-b { animation: filter-no 20s linear infinite }
+  .vosk { animation: vosk 20s linear infinite }
+  .vosk-no, .log-c { animation: vosk-no 20s linear infinite }
+  .action, .log-a { animation: action 20s linear infinite }
+  .osd { animation: osd 20s linear infinite }
+  .reply { animation: reply 20s linear infinite }
+  .raise { animation: raise 20s linear infinite }
+  .speak { animation: speak 20s linear infinite }
+  @keyframes talk { from { transform: scaleY(.3) } to { transform: scaleY(1) } }
+  @keyframes scan { from { transform: translateX(-150px) } to { transform: translateX(150px) } }
+  @keyframes say-a { 0%, 2.5%, 33.1%, 100% { opacity: 0 } 3.1%, 32.5% { opacity: 1 } }
+  @keyframes say-b { 0%, 37.5%, 63.1%, 100% { opacity: 0 } 38.1%, 62.5% { opacity: 1 } }
+  @keyframes say-c { 0%, 67.5%, 98.1%, 100% { opacity: 0 } 68.1%, 97.5% { opacity: 1 } }
+  @keyframes mic { 0%, 3.5%, 33.1%, 38.5%, 63.1%, 68.5%, 98.1%, 100% { opacity: 0 } 4.1%, 32.5%, 39.1%, 62.5%, 69.1%, 97.5% { opacity: 1 } }
+  @keyframes vad { 0%, 5.5%, 33.1%, 40.5%, 63.1%, 70.5%, 98.1%, 100% { opacity: 0 } 6.1%, 32.5%, 41.1%, 62.5%, 71.1%, 97.5% { opacity: 1 } }
+  @keyframes filter { 0%, 7.5%, 33.1%, 72.5%, 98.1%, 100% { opacity: 0 } 8.1%, 32.5%, 73.1%, 97.5% { opacity: 1 } }
+  @keyframes filter-no { 0%, 49.5%, 63.1%, 100% { opacity: 0 } 50.1%, 62.5% { opacity: 1 } }
+  @keyframes vosk { 0%, 9.5%, 33.1%, 100% { opacity: 0 } 10.1%, 32.5% { opacity: 1 } }
+  @keyframes vosk-no { 0%, 74.5%, 98.1%, 100% { opacity: 0 } 75.1%, 97.5% { opacity: 1 } }
+  @keyframes action { 0%, 11.5%, 33.1%, 100% { opacity: 0 } 12.1%, 32.5% { opacity: 1 } }
+  @keyframes osd { 0%, 12%, 23.6%, 100% { opacity: 0 } 12.6%, 23% { opacity: 1 } }
+  @keyframes reply { 0%, 76.5%, 98.1%, 100% { opacity: 0 } 77.1%, 97.5% { opacity: 1 } }
+  @keyframes raise { 0%, 12%, 33.75%, 100% { transform: translateY(165px) } 13.25%, 32.5% { transform: translateY(0) } }
+  @keyframes speak { 0%, 2.5%, 10.1%, 37.5%, 52.6%, 67.5%, 75.1%, 100% { transform: scaleY(.07) } 3.1%, 9.5%, 38.1%, 52%, 68.1%, 74.5% { transform: scaleY(1) } }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important } }
+ </style>
+ <defs>
+  <radialGradient id="glow"><stop offset="0" stop-color="#ff5a4a"/><stop offset=".35" stop-color="#ff1a10"/><stop offset="1" stop-color="#ff1a10" stop-opacity="0"/></radialGradient>
+  <linearGradient id="sky" x2="0" y2="1"><stop offset="0" stop-color="#1b1440"/><stop offset="1" stop-color="#8a2f4d"/></linearGradient>
+  <clipPath id="slot"><rect x="240" y="18" width="320" height="16" rx="4"/></clipPath>
+  <clipPath id="screen"><rect x="270" y="58" width="490" height="194" rx="8"/></clipPath>
+  <g id="mic" class="chip"><rect x="35" y="312" width="130" height="42" rx="6"/><text x="100" y="330">microphone</text><text class="sub" x="100" y="346">PipeWire</text></g>
+  <g id="vad" class="chip"><rect x="185" y="312" width="130" height="42" rx="6"/><text x="250" y="330">VAD</text><text class="sub" x="250" y="346">speech?</text></g>
+  <g id="filter" class="chip"><rect x="335" y="312" width="130" height="42" rx="6"/><text x="400" y="330">filter</text><text class="sub" x="400" y="346">a command?</text></g>
+  <g id="vosk" class="chip"><rect x="485" y="312" width="130" height="42" rx="6"/><text x="550" y="330">Vosk</text><text class="sub" x="550" y="346">which one?</text></g>
+  <g id="action" class="chip"><rect x="635" y="312" width="130" height="42" rx="6"/><text x="700" y="330">action</text><text class="sub" x="700" y="346">do it</text></g>
+ </defs>
+ <rect width="800" height="400" rx="16" fill="#0b0b0d"/>
+
+ <!-- The scanner -->
+ <g clip-path="url(#slot)">
+  <rect x="240" y="18" width="320" height="16" fill="#220504"/>
+  <ellipse class="scan" cx="400" cy="26" rx="75" ry="22" fill="url(#glow)"/>
+  <path d="M280 18v16M320 18v16M360 18v16M400 18v16M440 18v16M480 18v16M520 18v16" stroke="#0b0b0d" stroke-width="3"/>
+ </g>
+
+ <!-- The voice box -->
+ <rect x="40" y="58" width="190" height="194" rx="8" fill="#141416" stroke="#333"/>
+ <g class="speak">
+   <rect class="bar" style="animation-duration: 0.31s" x="72" y="103" width="34" height="104"/>
+   <rect class="bar" style="animation-duration: 0.23s" x="118" y="80" width="34" height="150"/>
+   <rect class="bar" style="animation-duration: 0.37s" x="164" y="103" width="34" height="104"/>
+ </g>
+ <path d="M135 78.5v153" stroke="#141416" stroke-width="138" stroke-dasharray="3 7"/>
+
+ <!-- The desktop: the terminal waits below, out of sight -->
+ <g clip-path="url(#screen)">
+  <rect x="270" y="58" width="490" height="194" fill="url(#sky)"/>
+  <rect x="300" y="78" width="330" height="150" rx="6" fill="#f4f4f6"/>
+  <path d="M300 98v-14a6 6 0 0 1 6 -6h318a6 6 0 0 1 6 6v14z" fill="#d5d5dc"/>
+  <rect x="340" y="82" width="200" height="12" rx="6" fill="#fff"/>
+  <path d="M320 118h150M320 136h280M320 150h260M320 164h275M320 178h190" stroke="#b9b9c4" stroke-width="6"/>
+  <g class="raise">
+   <rect x="400" y="98" width="330" height="142" rx="6" fill="#101214" stroke="#3dff8f"/>
+   <path d="M400 116v-12a6 6 0 0 1 6 -6h318a6 6 0 0 1 6 6v12z" fill="#2a2e32"/>
+   <text x="565" y="112" font-size="11">Terminal</text>
+   <text class="mono" x="414" y="138" style="fill: #3dff8f">michael@kitt:~$ _</text>
+  </g>
+  <g class="osd">
+   <rect x="415" y="196" width="200" height="34" rx="8" fill="#2a2e32" stroke="#666"/>
+   <text x="515" y="218" font-size="14">Switch to Konsole</text>
+  </g>
+  <g class="reply">
+   <rect x="395" y="136" width="240" height="40" rx="8" fill="#2a0705" stroke="#ff3b2f"/>
+   <text x="515" y="162" font-size="17">Wrong car, Michael.</text>
+  </g>
+ </g>
+ <rect x="270" y="58" width="490" height="194" rx="8" fill="none" stroke="#333" stroke-width="2"/>
+
+ <!-- What is said -->
+ <text class="say say-a" x="400" y="288">“Kit, terminal.”</text>
+ <text class="say say-b" x="400" y="288">“… so I told him: you must be kidding! And then he goes…”</text>
+ <text class="say say-c" x="400" y="288">“Kit, turbo boost!”</text>
+
+ <!-- What voicy does of it -->
+  <use href="#mic"/><use href="#mic" class="ok mic"/><path d="M169 333h10m-4 -4l4 4l-4 4" fill="none" stroke="#666"/>
+  <use href="#vad"/><use href="#vad" class="ok vad"/><path d="M319 333h10m-4 -4l4 4l-4 4" fill="none" stroke="#666"/>
+  <use href="#filter"/><use href="#filter" class="ok filter"/><g class="no filter-no"><use href="#filter"/><text x="447" y="330">✗</text></g><path d="M469 333h10m-4 -4l4 4l-4 4" fill="none" stroke="#666"/>
+  <use href="#vosk"/><use href="#vosk" class="ok vosk"/><g class="no vosk-no"><use href="#vosk"/><text x="597" y="330">✗</text></g><path d="M619 333h10m-4 -4l4 4l-4 4" fill="none" stroke="#666"/>
+  <use href="#action"/><use href="#action" class="ok action"/>
+
+ <!-- Its log -->
+ <text xml:space="preserve" class="mono log-a" x="36" y="382" style="fill: #3dff8f">ok          kit terminal: switch to org.kde.konsole</text>
+ <text xml:space="preserve" class="mono log-b" x="36" y="382" style="fill: #ff8a80">too long    over max_speech_ms (2000)</text>
+ <text xml:space="preserve" class="mono log-c" x="36" y="382" style="fill: #ff8a80">no match    heard nothing</text>
+</svg>

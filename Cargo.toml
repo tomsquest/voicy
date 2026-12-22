@@ -2,7 +2,7 @@
 name = "voicy"
 version = "1.8.0"
 edition = "2024"
-description = "Always-on voice app switcher: say \"go terminal\", get the terminal"
+description = "Always-on voice commander for KDE Plasma: say \"kit terminal\", get the terminal"
 license = "MIT"
 repository = "https://github.com/tomsquest/voicy"
 publish = false
@@ -23,7 +23,7 @@ assets = [
   ["target/release/voicy", "usr/bin/", "755"],
   ["packaging/voicy.service", "usr/lib/systemd/user/", "644"],
   ["packaging/60-voicy-uinput.rules", "usr/lib/udev/rules.d/", "644"],
-  ["README.md", "usr/share/doc/voicy/", "644"],
+  ["docs/debug.md", "usr/share/doc/voicy/", "644"],
 ]
 
 [dependencies]

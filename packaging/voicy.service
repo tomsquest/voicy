@@ -1,5 +1,5 @@
 [Unit]
-Description=voicy: switch apps by voice
+Description=voicy: always-on voice commander
 PartOf=graphical-session.target
 After=graphical-session.target
 # The login screen has a session too: never listen there.

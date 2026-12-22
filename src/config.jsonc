@@ -61,7 +61,7 @@
 
   "debug": {
     // Where to record what voicy decodes: your speech, kept until you delete it.
-    // Empty: off. See the README.
+    // Empty: off. See https://github.com/tomsquest/voicy/blob/main/docs/debug.md
     "record_dir": ""
   },
 

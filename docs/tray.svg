@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="72" viewBox="0 0 400 72" font-family="Noto Sans, Segoe UI, Helvetica, Arial, sans-serif" font-size="18">
+ <title>voicy's tray icon: three bars when it listens, crossed out in red when it is paused</title>
+ <rect x="1" y="1" width="398" height="70" rx="12" fill="#2a2e32" stroke="#4d5358"/>
+ <!-- The icons of src/icons, in Breeze Dark's colors -->
+ <g transform="translate(26 14) scale(2)">
+  <path fill="#fcfcfc" d="M3 7L7 7L7 15L3 15ZM9 1L13 1L13 21L9 21ZM15 4L19 4L19 18L15 18Z"/>
+ </g>
+ <text x="84" y="42" fill="#fcfcfc">Listening</text>
+ <path d="M200 16v40" stroke="#4d5358"/>
+ <g transform="translate(226 14) scale(2)">
+  <path fill="#fcfcfc" d="M3 7L3.32 7L7 10.68L7 15L3 15ZM13 16.68L13 21L9 21L9 12.68ZM9 1L13 1L13 9.32L9 5.32ZM15 4L19 4L19 15.32L15 11.32Z"/>
+  <path stroke="#da4453" stroke-width="2.2" stroke-linecap="round" d="M3.5 3.5l15 15"/>
+ </g>
+ <text x="284" y="42" fill="#fcfcfc">Paused</text>
+</svg>

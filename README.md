@@ -1,174 +1,113 @@
-# voicy
+<p align="center">
+  <img src="docs/hero.jpg" alt="Michael had KITT. You have Voicy." width="800">
+</p>
 
-Say "kit terminal", switch to the terminal. Voicy listens all the time and does
-what each command asks for: switch to an app, open a web page, run a shell
-command, press keys; on KDE Plasma 6.
+# VOICY
 
-```
-microphone (pw-record) -> earshot VAD -> segments -> filter -> Vosk, the config's phrases -> KWin
-```
+> *"Kit, terminal."* And your PC obeys.
 
-- **pw-record**: PipeWire's own recorder hands voicy the microphone, 16 kHz
-  mono, through a pipe.
-- **earshot**: voice activity detection in pure Rust, 16 ms frames.
-- **Filter**: only speech of 0.2 to 2 s, after at least 0.5 s of silence
-  or right after a command, is decoded. Conversation is longer, and is ignored,
-  but for a command at its very start.
-- **Streaming**: Vosk decodes while you speak. voicy obeys as soon as it hears
-  the same command twice, often before its last word is over; or in the first
-  48 ms of quiet; or, at the latest, after 0.3 s of silence.
-- **Vosk** (French small model) can only answer one of the config's phrases,
-  or `[unk]`. `libvosk` is loaded at run time; it and the model are downloaded
-  into `~/.cache/voicy` on first run (curl, sha256sum and unzip).
-- **Switching**: over D-Bus (zbus), voicy loads a one-shot KWin script that
-  raises the app's most recent window, or cycles its windows when one is
-  already active. With no window, the script calls voicy back, and voicy has
-  Plasma launch the app (`kstart --application`), in a scope of its own.
-- **Opening**: a command may open a URL instead, "kit wikipedia": voicy raises
-  the default browser's most recent window, and `kde-open` opens the page.
-- **Running**: a command may run a shell command, in a systemd scope of its own:
-  it outlives voicy.
-- **Keys**: a command may press keys in the window in front. voicy writes them to
-  a virtual keyboard of its own (`/dev/uinput`), plugged in only when a command
-  needs it.
-- **Several actions**: one after the other, on a thread of their own. After a
-  switch or an open, voicy waits for the app to be in front, 5 s at most; when an action
-  fails, the rest is dropped, so that keys don't go to another app.
-- **Notification**: what the command does, "Switch to Firefox", in Plasma's
-  on-screen display or a desktop notification; a question when a command
-  was almost heard.
-- **Errors**: an action that fails, or a config or microphone that stops voicy
-  from listening, always shows a desktop notification, with the reason.
+> [!NOTE]
+> Voicy listens all the time and does what you say: switch to an app, open a page,
+> run a command, press keys. No turbo boost yet.
 
-See [Read the log](#read-the-log) for why voicy did something, or didn't.
+> [!TIP]
+> 100% local: your voice never leaves your PC.
 
-Live, it uses 2 to 3% of one core while people talk around it, and 140 MB of RAM.
-
-**Tray icon**: a microphone cut out of a disc; a ring, barred in red, when
-voicy isn't listening. Left click pauses or resumes listening; the menu has
-Pause/Resume, Open config and Quit. A pause frees the microphone and the model:
-about 20 MB remain. Each resume reads the config again. Left paused, voicy
-starts paused the next time (`~/.local/state/voicy/stopped`), as a muted sound
-stays muted.
+<p align="center">
+  <img src="docs/demo.svg" alt="'Kit, terminal' brings the terminal up; a conversation is ignored; 'Kit, turbo boost' gets 'Wrong car, Michael'" width="800">
+</p>
 
 ## Install
 
-From the [releases](https://github.com/tomsquest/voicy/releases), download one of:
+> [!WARNING]
+> KDE Plasma 6 only.   
+> French speech only for now.   
+> See [Limits](#limits).  
 
-- **The Debian package**, `voicy_<version>_amd64.deb`, for Ubuntu and Debian:
-
-  ```bash
-  sudo apt install ./voicy_*_amd64.deb
-  ```
-
-  It starts voicy, now and with each desktop session, of every user; and lets
-  the user in front of the screen write to `/dev/uinput`, for `keys`. If you had
-  installed the binary, it goes on hiding the package's voicy until you run
-  `/usr/bin/voicy install`.
-
-- **The binary**, `voicy-x86_64-linux`, for any distribution, without root:
-
-  ```bash
-  chmod +x voicy-x86_64-linux
-  ./voicy-x86_64-linux install  # copies it to ~/.local/bin/voicy, runs it with each desktop session
-  ```
-
-To update, do the same with the new version. Then:
+Ubuntu, Debian:
 
 ```bash
-voicy                         # help: all the commands
-voicy status                  # does it run?
-voicy doctor                  # what's wrong, and how to fix it
-voicy logs                    # follow its log
-voicy stop                    # or start, restart: the service
-voicy command list            # what you can say
-voicy uninstall               # undo; the package: sudo apt remove voicy
+curl -fL https://github.com/tomsquest/voicy/releases/latest/download/voicy_amd64.deb -o /tmp/voicy.deb && sudo apt install /tmp/voicy.deb
 ```
 
-Needs KDE Plasma 6 on Linux x86_64 (glibc 2.35 or later).
-
-The first run downloads libvosk and the French model (about 50 MB) into
-`~/.cache/voicy`, and writes the default config.
-
-## Models backup
-
-The [models-2026-12](https://github.com/tomsquest/voicy/releases/tag/models-2026-12)
-release keeps copies of libvosk and of four models, the two voicy uses included:
-voicy downloads from it when their site fails. While this repository is private,
-that needs [gh](https://cli.github.com), logged in.
-
-## Run
+Same, with [uv](https://docs.astral.sh/uv/):
 
 ```bash
-cargo run --release -- run    # microphone and tray icon; Ctrl+C quits
-cargo run --release -- help
+uvx install-release get https://github.com/tomsquest/voicy --pkg
 ```
 
-Only one voicy runs at a time, the service included: stop it first
-(`voicy stop`, or Quit in the tray), or the new one exits with
-an error. A refused service keeps trying, and takes over once the other quits.
+Other distributions, without root:
+
+```bash
+curl -fL https://github.com/tomsquest/voicy/releases/latest/download/voicy-x86_64-linux -o /tmp/voicy && chmod +x /tmp/voicy && /tmp/voicy install
+```
+
+It needs `pw-record`, `curl` and `unzip`, and `~/.local/bin` in your `PATH`.
+
+- **Update**: the same again.
+- **From the binary to the package**: `/usr/bin/voicy install`, once.
+- **Remove**: `sudo apt remove voicy`, or `voicy uninstall` without the package.
+
+## First run
+
+1. Voicy downloads its speech model, about 50 MB.
+2. Three bars show up in the tray, like KITT's voice box. Click them to pause or resume.
+
+   <img src="docs/tray.svg" alt="The tray icon: three bars when listening, crossed out in red when paused" width="300">
+
+3. Say **"kit terminal"**: Konsole comes up.
+4. Add your own commands: `voicy command add`, or `voicy config edit`.
+5. Teach it your voice: [`voicy learn`](#teach-it-your-voice).
+
+Doesn't work? `voicy doctor` says why, and how to fix it.
+It obeyed by mistake, or missed a command? See [Debug](docs/debug.md).
 
 ## Config
 
-`~/.config/voicy/config.jsonc`, JSON with comments, written on first run from
-[src/config.jsonc](src/config.jsonc): the confidence threshold, how voicy listens
-(which microphone, its buffer, silences, filter), the notification, and the
-commands: the phrases that trigger each, and its actions.
+`~/.config/voicy/config.jsonc`. Mine, more or less:
 
 ```jsonc
-{
-  "trigger": ["kit write"],
-  "notification": { "text": "Dictate to Claude" },
-  "actions": [
-    { "switch": "com.anthropic.Claude" },
-    { "run": "murmure --transcription" }
-  ]
-},
-{
-  "trigger": ["kit close the window"],
-  // Harmful by mistake: voicy must be sure, and hear the whole phrase.
-  "min_confidence": 0.95,
-  "listen": { "while_speaking": false },
-  "actions": [{ "keys": "alt+f4" }]
-}
+"commands": [
+  // Switch to an app, by its desktop file id
+  { "trigger": ["kit claude"], "actions": [{ "switch": "com.anthropic.Claude" }] },
+  { "trigger": ["kit firefox"], "actions": [{ "switch": "firefox" }] },
+  { "trigger": ["kit terminal"], "actions": [{ "switch": "com.mitchellh.ghostty" }] },
+  { "trigger": ["kit code"], "actions": [{ "switch": "jetbrains-idea" }] },
+
+  // Open a page. "gchat" isn't a word the model knows: spell it as it sounds
+  { "trigger": ["kit g tchat", "kit g chatte"], "actions": [{ "open": "https://chat.google.com" }] },
+
+  // Several actions: go to Claude, then dictate
+  {
+    "trigger": ["kit write"],
+    "actions": [{ "switch": "com.anthropic.Claude" }, { "run": "murmure --transcription" }]
+  },
+
+  // Press keys. Harmful by mistake: be sure, and hear the whole phrase
+  {
+    "trigger": ["kit close"],
+    "min_confidence": 0.95,
+    "listen": { "while_speaking": false },
+    "actions": [{ "keys": "alt+f4" }]
+  }
+]
 ```
 
-An action is one of `switch` (an app), `open` (a URL), `run` (a shell command),
-`keys` and `wait_ms`. A command may have its own `min_confidence`,
-`listen.while_speaking`, and `notification` (`enabled`, `text`, `type`,
-`duration_ms`); the general ones apply otherwise.
+Your editor completes and explains every option, thanks to the `schema.json` next to it.
 
-voicy writes `schema.json` next to the config: with it, an editor completes the
-options, describes them, and checks them. IntelliJ and VS Code need nothing
-else; Vim needs a JSON language server (`jsonls`).
+## Pick your prefix
 
-`keys` needs write access to `/dev/uinput`, which the Debian package gives. If
-voicy warns that it has none, `voicy doctor` prints the commands to run.
+Every command starts with the same word. Pick one you never say in a conversation:
+in French, an English word or a name does well.
 
-voicy warns about phrases it can't hear: the model doesn't know their words. It
-doesn't know "KITT", for one, but "kit" sounds the same. Any other first word
-will do: "go terminal".
+| Prefix | Why |
+| --- | --- |
+| **`kit`** | The default. The model doesn't know "KITT", but it sounds the same |
+| `jarvis` | Wrong movie, good prefix |
+| `copilote` | For the co-driver's seat |
+| `go` | Short and quick |
 
-`voicy command add` asks what you will say and what it does, and writes the
-command into the config, whose comments stay. `voicy command add kit dictate`
-gives the phrase at once. When the model doesn't know a word, "dictate", you say
-the phrase three times: voicy has the model write down what it hears in words it
-knows, tries these spellings on the recordings, and offers those it would have
-obeyed. Its service is stopped while you speak, then started again; the
-recordings aren't kept.
-
-`voicy config edit` opens the config in `$VISUAL` or `$EDITOR`, then checks it: a
-mistake, or a word the model doesn't know, and it offers to edit it again.
-Then it has voicy's service read it again (SIGHUP; a voicy run from a terminal
-quits on SIGHUP, as usual).
-
-`voicy config path` prints the config's path, `voicy config show` its content,
-and `voicy config check` checks it without opening it.
-
-## Learn your voice and microphone
-
-On a new machine, a new microphone, or when voicy misses commands or fires by
-mistake:
+## Teach it your voice
 
 ```bash
 voicy stop
@@ -176,122 +115,83 @@ voicy learn
 voicy start
 ```
 
-It has you say each phrase three times, then talk for a minute, yourself: no
-video. From these recordings it learns your voice on this microphone, then
-voicy obeys only voices near the ones it learnt: most streams and videos
-saying "kit claude" are ignored (`other voice` in the log, with how near the
-voice was to yours, from -1 to 1; under 0.3, ignored). It isn't a lock: a
-command is too short to tell every voice from yours, and someone close to the
-microphone may be obeyed. Run it once per microphone: a voice sounds different
-on each. Without it, or with `"only_my_voice": false` in the config's `listen`,
-voicy obeys any voice. If it can't read the voices it
-learnt, or load the speaker model, it obeys any voice too, and a notification
-says so. The voices are kept in `~/.local/share/voicy/voices.json`: delete it
-to forget them. The first `learn` downloads Vosk's speaker model, 13 MB.
+Say each phrase three times, then talk for a minute. Voicy then:
 
-It then replays the recordings with other `min_confidence`, `gain` and
-`while_speaking_confidence` (a command's own `min_confidence` stays), shows
-the settings that make the fewest mistakes, and writes them into the config
-if you agree (those it doesn't spell out, it lists for you to add); and the
-phrases that stay hard to hear.
+- ignores most other voices: videos, colleagues, kids;
+- suggests the settings that make the fewest mistakes with your microphone.
 
-It doesn't tell your voice from someone talking over it, nor your own
-conversation from your commands.
+Once per microphone. It's a filter, not a lock.
+To forget your voice, delete `~/.local/share/voicy/voices.json`.
 
-The recordings stay on your machine, in `/tmp/voicy-learn-<time>`: move them to
-keep them. `voicy learn <folder>` suggests settings from them again (it doesn't
-learn the voice in them: it can't tell which microphone heard it), and
-`voicy replay <folder>` plays them with the config as it is, with no action,
-and prints each mistake: after a change of phrase, say.
-
-Both read what a recording holds from its name: `<time>_said_kit-claude.wav`,
-or `<time>_action_kit-claude_...wav`, holds "kit claude"; any other, no command.
-
-## Read the log
-
-`voicy logs` follows it. Each speech makes one line: what became of it; the
-command it said, if any; why, naming the setting. After the last ` | `, the
-measures, as `name=value`.
+## CLI
 
 ```
-ok          kit claude: switch to com.anthropic.Claude | confidence=1.00 voice=0.42 speech=496ms level=-19dB response=52ms decode=52ms
-done        kit claude: switch to com.anthropic.Claude | took=5ms switch=5ms
-no match    heard nothing | speech=448ms level=-31dB noises=2 longest_noise=48ms
-dropped     kit claude: too close, 416 ms after other speech, under min_gap_ms (500) | confidence=1.00 voice=0.47 speech=640ms level=-18dB
+voicy install         run it with each desktop session (the package does it)
+voicy uninstall       undo
+
+voicy start           or stop, restart
+voicy status          does it run?
+
+voicy doctor          what's wrong, and how to fix it
+voicy logs            what it heard, and why it obeyed or not
+
+voicy config edit     or show, check, path
+voicy command list    what you can say
+voicy command add     add a command
+voicy learn           learn your voice, tune the settings
 ```
 
-| Line | The speech | If you did say a command |
+`voicy help` has the rest.
+
+## Limits
+
+- **KDE Plasma 6**, on Linux x86_64 (glibc 2.35 or later).
+- **French**: the model only knows French words, and some English ones.
+- **Your microphone**: a laptop's, in a noisy room, hears badly. No magic here.
+
+## How it works
+
+```
+ microphone ──▶ VAD ────────▶ filter ───────▶ Vosk ─────────▶ action
+ PipeWire       earshot       0.2 to 2 s      knows only      app, page,
+                "speech?"     "a command?"    your phrases    command, keys
+```
+
+Why Vosk? The best of ten candidates: see [the bench](docs/models-bench.md).
+
+Vosk and its model come from [their](https://github.com/alphacep/vosk-api)
+[sites](https://alphacephei.com/vosk/models), or from
+[our copy](https://github.com/tomsquest/voicy/releases/tag/models-2026-12) if one is down.
+
+## Performance
+
+| Response, once you stop speaking | CPU | RAM |
 | --- | --- | --- |
-| `ok` | said a command | |
-| `unsure` | said one, but not surely enough: voicy only asks | lower `min_confidence`, or raise `gain` |
-| `other voice` | said one, in a voice too far from yours | `voicy learn`, on this microphone |
-| `dropped` | seems to say one, but too close to other speech, or too long | lower `min_gap_ms`, or raise `max_speech_ms` |
-| `no match` | says no whole command, or nothing voicy knows | see what it heard; try another phrase, or `gain` |
-| `too close`, `too long` | was in a conversation, and said no command | |
+| 0.1 s (median), 0.4 s (95th percentile) | 2% of one core | 150 MB, 20 MB when paused |
 
-- `confidence`: of the word heard the least surely, from 0 to 1.
-- `voice`: how near the voice was to yours, from -1 to 1.
-- `speech`: how long it was. `level`: how loud its loudest moment, 0 being the
-  most a microphone gives. Far under your usual commands, it came from far away,
-  or the microphone's volume is low.
-- `response`: what obeying took after you stopped speaking, then each step of it.
-  No `silence` among them: voicy obeyed while you spoke. `done`, `failed` and
-  `stopped` then say how the actions went.
-- `noises`: the sounds just before, shorter than `min_speech_ms`, counted rather
-  than logged one by one.
-- `saved`: the recording's name, with `record_dir`.
+Measured in real use, on an Intel Core Ultra 9 275HX.
 
-To list your commands ignored for their voice, say:
-`journalctl --user -u voicy | grep "other voice"`.
+## Development
 
-When voicy starts to listen, the log says the settings in effect; when it stops,
-how many speeches ended each way, and what each step took in all.
-
-## Replay a false positive
-
-To find out why a command fired by mistake, record what voicy decodes: in the
-config, set `record_dir` in `debug`, e.g. `"~/Dev/voicy/data/segments"`.
-Each speech voicy decodes, and each command it drops as too close to other
-speech, is then saved as a WAV, with about 1 s before and
-after it, named after what voicy did:
-`20261213-163659.042_action_kit-firefox_0.98.wav`. The log line ends with `saved=` and the name. It
-records your speech: turn it off once done.
-
-For `voicy replay` and `voicy learn`, rename the recordings voicy got wrong:
-`action` to `none` for a command nobody said; `none_...`, `unsure_...`,
-`other-voice_...` or `dropped_...` to `said_kit-claude` for one it missed.
-
-To make a regression test of a false positive, or of a command missed, copy its
-WAV into `tests/e2e/recordings/`, named as for `voicy replay`.
-
-## Develop
-
-Needs [rustup](https://rustup.rs), which installs the Rust version set in
-`rust-toolchain.toml`,
-`dbus-daemon` (a test starts a private bus),
-[just](https://github.com/casey/just) and
-[lefthook](https://github.com/evilmartians/lefthook) (`lefthook install`
-once: formats, lints and tests before each commit; the first one downloads
-the model, so it needs the network; `LEFTHOOK=0 git commit` skips the hook).
+Needs [rustup](https://rustup.rs), [just](https://github.com/casey/just),
+[lefthook](https://github.com/evilmartians/lefthook) and `dbus-daemon`.
 
 ```bash
-just check    # what CI runs: format check, lint, test
-just e2e      # the end-to-end test alone, from the voice to the action
-just record   # adds recordings of your voice to it (5 minutes)
-just profile  # what each step takes: time, CPU, RAM, IO (a minute)
+lefthook install         # once: checks before each commit
+just check               # format, lint, test: what CI runs
+just record              # add your voice to the end-to-end test
+just profile             # what each step takes: time, CPU, RAM
+voicy stop               # only one voicy at a time
+cargo run --release -- run
 ```
 
-The end-to-end test (`tests/e2e.rs`) runs the real `voicy run` on recordings of
-the user's voice, as its microphone, and checks what it asks of the desktop:
-their commands, `talk.txt` read aloud, full of sentences that sound like
-commands, and commands in another voice. It needs no microphone, and no KDE: the
-microphone, KWin and Plasma are fake. So it doesn't tell whether KWin then raises
-the window. The recordings, the config and the voice learnt are in `tests/e2e`:
-it doesn't read yours.
+**Release**: set the version in `Cargo.toml`, commit, then push the matching tag.
+CI builds and publishes the package and the binary.
 
-`just profile` plays some of them at the speed of speech, with and without
-`only_my_voice`.
+```bash
+git tag vX.Y.Z && git push origin main vX.Y.Z
+```
 
-CI runs `just check` on each push. To release, set the version in Cargo.toml,
-then push a matching tag (`git tag v1.0.0 && git push origin v1.0.0`): the
-Release workflow checks, builds and publishes the binary.
+## License
+
+[MIT](LICENSE). Not affiliated with Knight Industries.

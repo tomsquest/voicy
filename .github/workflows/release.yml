@@ -35,13 +35,13 @@ jobs:
         with:
           tool: cargo-deb
       - run: cargo build --release
-      - run: cargo deb --no-build
+      # Without its version, so that releases/latest/download finds it.
+      - run: cargo deb --no-build --output voicy_amd64.deb
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp target/release/voicy voicy-x86_64-linux
-          cp target/debian/*.deb .
-          for file in voicy-x86_64-linux *.deb; do sha256sum "$file" > "$file.sha256"; done
-          gh release create "$GITHUB_REF_NAME" voicy-x86_64-linux* *.deb* \
+          for file in voicy-x86_64-linux voicy_amd64.deb; do sha256sum "$file" > "$file.sha256"; done
+          gh release create "$GITHUB_REF_NAME" voicy-x86_64-linux* voicy_amd64.deb* \
             --title "voicy ${GITHUB_REF_NAME#v}" --generate-notes

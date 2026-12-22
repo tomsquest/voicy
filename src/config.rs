@@ -184,7 +184,8 @@ pub struct Debug {
     /// Where voicy records the audio of each segment it decodes, with about 1 s
     /// before and after it: one 16 kHz mono WAV each, named after the time and
     /// what voicy did, e.g. `20261213-163659.042_action_kit-firefox_0.98.wav`. To
-    /// replay a command fired by mistake, and make it a test (see the README).
+    /// replay a command fired by mistake, and make it a test, see
+    /// <https://github.com/tomsquest/voicy/blob/main/docs/debug.md>.
     ///
     /// WARNING: this records your speech, and keeps it until you delete it: the
     /// short utterances voicy decodes, or drops though they say a command, which
