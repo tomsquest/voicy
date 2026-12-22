@@ -168,7 +168,7 @@ A name far from the others' sounds matters more than its length: "code" and
 
 The harness took a few hours; rewrite it along these lines.
 
-1. **Segments.** Set `record_dir` in `[debug]`: voicy saves each segment it
+1. **Segments.** Set `record_dir` in the config: voicy saves each segment it
    decodes. Add commands recorded to a script, prompted in a random order,
    so that their label is known.
 2. **Decode** every segment with each engine, one engine at a time, 4

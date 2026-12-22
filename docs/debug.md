@@ -5,23 +5,23 @@ Why voicy did something, or didn't.
 ## Read the log
 
 `voicy logs` follows it. Each speech makes one line: what became of it; the
-command it said, if any; why, naming the setting. After the last ` | `, the
+command it said, if any; why. After the last ` | `, the
 measures, as `name=value`.
 
 ```
 ok          kit claude: switch to com.anthropic.Claude | confidence=1.00 voice=0.42 speech=496ms level=-19dB response=52ms decode=52ms
 done        kit claude: switch to com.anthropic.Claude | took=5ms switch=5ms
 no match    heard nothing | speech=448ms level=-31dB noises=2 longest_noise=48ms
-dropped     kit claude: too close, 416 ms after other speech, under min_gap_ms (500) | confidence=1.00 voice=0.47 speech=640ms level=-18dB
+dropped     kit claude: too close, 416 ms after other speech, under 500 ms | confidence=1.00 voice=0.47 speech=640ms level=-18dB
 ```
 
 | Line | The speech | If you did say a command |
 | --- | --- | --- |
 | `ok` | said a command | |
-| `unsure` | said one, but not surely enough: voicy only asks | lower `min_confidence`, or raise `gain` |
+| `unsure` | said one, but not surely enough: voicy only asks | lower `min_confidence`; speak louder, or raise the microphone's volume |
 | `other voice` | said one, in a voice too far from yours | `voicy learn`, on this microphone |
-| `dropped` | seems to say one, but too close to other speech, or too long | lower `min_gap_ms`, or raise `max_speech_ms` |
-| `no match` | says no whole command, or nothing voicy knows | see what it heard; try another phrase, or `gain` |
+| `dropped` | seems to say one, but too close to other speech, or too long | pause for half a second before it; say it within 2 s |
+| `no match` | says no whole command, or nothing voicy knows | see what it heard; try another phrase, or speak louder |
 | `too close`, `too long` | was in a conversation, and said no command | |
 
 - `confidence`: of the word heard the least surely, from 0 to 1.
@@ -32,19 +32,19 @@ dropped     kit claude: too close, 416 ms after other speech, under min_gap_ms (
 - `response`: what obeying took after you stopped speaking, then each step of it.
   No `silence` among them: voicy obeyed while you spoke. `done`, `failed` and
   `stopped` then say how the actions went.
-- `noises`: the sounds just before, shorter than `min_speech_ms`, counted rather
+- `noises`: the sounds just before, shorter than 200 ms, counted rather
   than logged one by one.
 - `saved`: the recording's name, with `record_dir`.
 
 To list your commands ignored for their voice, say:
 `journalctl --user -u voicy | grep "other voice"`.
 
-When voicy starts to listen, the log says the settings in effect; when it stops,
-how many speeches ended each way, and what each step took in all.
+When voicy stops listening, the log says how many speeches ended each way, and
+what each step took in all.
 
 ## Replay a mistake
 
-Set `record_dir` in the config's `debug`, e.g. `"~/Dev/voicy/data/segments"`.
+Set `record_dir` in the config, e.g. `"~/Dev/voicy/data/segments"`.
 Voicy then saves each speech it decodes, and each command it drops as too close
 to other speech, as a WAV with about 1 s before and after, named after what it
 did: `20261213-163659.042_action_kit-firefox_0.98.wav`. It records your speech:
@@ -58,7 +58,7 @@ command nobody said, `none`, `unsure`, `other-voice` or `dropped` to
 
 - `voicy replay <folder>` plays them with the config as it is, with no action,
   and prints each mistake: after a change of phrase, say.
-- `voicy learn <folder>` suggests settings from them. It doesn't learn the voice
+- `voicy learn <folder>` suggests a `min_confidence` from them. It doesn't learn the voice
   in them: it can't tell which microphone heard it.
 
 `voicy learn` leaves its own recordings in `/tmp/voicy-learn-<time>`: move them

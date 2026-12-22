@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::Config;
 use crate::record::slug;
-use crate::segmenter::{FRAME, FRAME_DURATION, Frame, SAMPLE_RATE};
+use crate::segmenter::{FRAME, Frame, SAMPLE_RATE};
 use crate::voice::Voices;
 use crate::{Ears, Heard, Respond, sys, warn};
 
@@ -97,7 +97,7 @@ pub fn run(config: &Path, dir: &Path) -> Result<(), String> {
     let recordings = load(dir, &config)?;
     let (mut ears, left_out) = Ears::new(Respond::nothing(&config))?;
     warn(&left_out);
-    ears.obey_only(Voices::to_obey(&config)?)?;
+    ears.obey_only(Voices::load()?)?;
     let mistakes = replay(ears, &recordings, |recording, mistakes, heard| {
         if mistakes.total() > 0 {
             println!("{}: {mistakes}", recording.name);
@@ -128,8 +128,6 @@ pub fn replay<'r>(
     recordings: &'r [Recording],
     mut each: impl FnMut(&'r Recording, Mistakes, &[Heard]),
 ) -> Mistakes {
-    // Ends the last segment, however long `end_silence` is.
-    let silence = ears.segmenter.end_silence().as_millis() / FRAME_DURATION.as_millis();
     let mut all = Mistakes::default();
     for recording in recordings {
         // The same result whatever was played before.
@@ -137,7 +135,6 @@ pub fn replay<'r>(
         let mut heard: Vec<Heard> = recording
             .frames
             .iter()
-            .chain((0..silence).map(|_| &[0; FRAME]))
             .filter_map(|frame| ears.hear(frame))
             .collect();
         heard.extend(ears.noises_left());

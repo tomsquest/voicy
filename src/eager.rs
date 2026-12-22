@@ -9,6 +9,9 @@ const CONFIRM: Duration = Duration::from_millis(32);
 /// Looks in a row at something else than a command, after which the segment is
 /// conversation: spares the CPU.
 const MISSES: u32 = 2;
+/// The least confidence to obey while the user still speaks: half a word is easier
+/// to mistake than a whole one.
+pub const MIN_CONFIDENCE: f64 = 0.9;
 
 /// What a look heard.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]

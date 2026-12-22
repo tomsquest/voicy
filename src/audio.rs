@@ -1,6 +1,5 @@
 //! 16 kHz mono frames, from the microphone: `PipeWire`'s pw-record captures it.
 
-use std::fmt::Write as _;
 use std::io::{BufRead as _, BufReader, Read};
 use std::os::unix::process::CommandExt as _;
 use std::process::{Child, Command, Stdio};
@@ -10,6 +9,10 @@ use std::thread;
 use std::time::Duration;
 
 use crate::segmenter::{FRAME, FRAME_DURATION, Frame, SAMPLE_RATE};
+
+/// The audio comes in blocks this long: a block is only heard once it is whole.
+/// 16 ms costs about 1% of one core more than 128 ms.
+const LATENCY: &str = "16ms";
 
 /// An open microphone.
 pub struct Microphone<F> {
@@ -35,7 +38,7 @@ impl Stream {
     /// time: not the default one, if the sound settings chose another for voicy.
     pub fn source(&self) -> Option<Source> {
         for _ in 0..40 {
-            let source = pw_dump().ok().and_then(|objects| linked(&objects, &self.0));
+            let source = pw_dump().and_then(|objects| linked(&objects, &self.0));
             if source.is_some() {
                 return source;
             }
@@ -64,19 +67,13 @@ pub fn describe(source: Option<&Source>) -> &str {
     source.map_or("an unknown microphone", |source| &source.description)
 }
 
-/// Opens `microphone`, a `PipeWire` source name, or the default one, asking
-/// for blocks of `buffer`. Its frames end once `stop` says so, or with an error
-/// if the microphone stops.
+/// Opens the microphone the sound settings give voicy. Its frames end once `stop`
+/// says so, or with an error if the microphone stops.
 pub fn microphone(
-    microphone: Option<&str>,
     stop: impl Fn() -> bool,
-    buffer: Duration,
 ) -> Result<Microphone<impl Iterator<Item = Result<Frame, String>>>, String> {
     // Tells this stream from another voicy's, a doctor's next to the service.
     static STREAMS: AtomicU32 = AtomicU32::new(0);
-    if let Some(source) = microphone {
-        named_soon(source, &stop)?;
-    }
     let stream = Stream(format!(
         "voicy-{}-{}",
         std::process::id(),
@@ -101,12 +98,9 @@ pub fn microphone(
             "1",
         ])
         .args(["--rate", &SAMPLE_RATE.to_string()])
-        .args(["--latency", &format!("{}ms", buffer.as_millis())])
-        .args(["-P", &props]);
-    if let Some(source) = microphone {
-        command.args(["--target", source]);
-    }
-    command.arg("-");
+        .args(["--latency", LATENCY])
+        .args(["-P", &props])
+        .arg("-");
     let frames = capture(command, stop).map_err(|e| format!("stdbuf: {e}"))?;
     Ok(Microphone {
         source: stream.source(),
@@ -197,52 +191,6 @@ fn capture<S: Fn() -> bool>(mut command: Command, stop: S) -> std::io::Result<Fr
     Ok(Frames { child, rx, stop })
 }
 
-/// [`named`], tried for a few seconds: at login, a source may show up after voicy.
-fn named_soon(source: &str, stop: impl Fn() -> bool) -> Result<(), String> {
-    let mut tries = 10;
-    loop {
-        match named(source) {
-            Err(_) if tries > 0 && !stop() => {
-                tries -= 1;
-                thread::sleep(Duration::from_secs(1));
-            }
-            found => return found,
-        }
-    }
-}
-
-/// Whether there is a `PipeWire` source called `source`; the error lists the
-/// others. pw-record would wait for a missing one without a word.
-fn named(source: &str) -> Result<(), String> {
-    let objects = pw_dump().map_err(|e| format!("microphone {source}: {e}"))?;
-    let sources = sources(&objects);
-    if sources.iter().any(|other| other.name == source) {
-        return Ok(());
-    }
-    let mut others = String::new();
-    for Source { name, description } in &sources {
-        let _ = write!(others, "\n  {name} ({description})");
-    }
-    if others.is_empty() {
-        others = " none".into();
-    }
-    Err(format!("no microphone {source}; there are:{others}"))
-}
-
-/// The `PipeWire` sources.
-fn sources(objects: &[serde_json::Value]) -> Vec<Source> {
-    objects
-        .iter()
-        // Audio/Source/Virtual too: a noise or echo canceller.
-        .filter(|object| {
-            object["info"]["props"]["media.class"]
-                .as_str()
-                .is_some_and(|class| class.starts_with("Audio/Source"))
-        })
-        .filter_map(source)
-        .collect()
-}
-
 /// The node `object`, as a source.
 fn source(object: &serde_json::Value) -> Option<Source> {
     let props = &object["info"]["props"];
@@ -272,15 +220,12 @@ fn linked(objects: &[serde_json::Value], stream: &str) -> Option<Source> {
 }
 
 /// `PipeWire`'s objects.
-fn pw_dump() -> Result<Vec<serde_json::Value>, String> {
+fn pw_dump() -> Option<Vec<serde_json::Value>> {
     let out = Command::new("pw-dump")
         .stderr(Stdio::inherit())
         .output()
-        .map_err(|e| format!("pw-dump: {e}"))?;
-    if !out.status.success() {
-        return Err(format!("pw-dump: {}", out.status));
-    }
-    serde_json::from_slice(&out.stdout).map_err(|e| format!("pw-dump: {e}"))
+        .ok()?;
+    serde_json::from_slice(&out.stdout).ok()
 }
 
 #[cfg(test)]

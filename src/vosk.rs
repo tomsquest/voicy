@@ -157,9 +157,9 @@ impl Model {
 
     /// What a speech, 16 kHz mono, may say, in any words of the vocabulary:
     /// the likeliest first.
-    pub fn transcripts(self: &Rc<Self>, samples: &[i16], gain: f32) -> Result<Vec<String>, String> {
+    pub fn transcripts(self: &Rc<Self>, samples: &[i16]) -> Result<Vec<String>, String> {
         let mut recognizer = Recognizer::any_words(self)?;
-        recognizer.feed(samples, gain);
+        recognizer.feed(samples);
         Ok(alternatives(&recognizer.result()))
     }
 }
@@ -218,8 +218,8 @@ impl Recognizer {
         })
     }
 
-    fn feed(&mut self, samples: &[i16], gain: f32) {
-        let samples: Vec<i16> = samples.iter().map(|&x| louder(x, gain)).collect();
+    fn feed(&mut self, samples: &[i16]) {
+        let samples: Vec<i16> = samples.iter().map(|&x| louder(x)).collect();
         // Segments are at most 30 s: their length fits.
         let len = c_int::try_from(samples.len()).unwrap_or(c_int::MAX);
         // SAFETY: the recognizer is valid as long as self, and `len` samples
@@ -250,20 +250,16 @@ pub struct Vosk {
     recognizer: Recognizer,
     /// Each phrase, and the index of its command.
     phrases: Vec<(String, usize)>,
-    /// What each sample is multiplied by.
-    gain: f32,
     /// Samples of the current segment the recognizer already has.
     fed: usize,
 }
 
 impl Vosk {
-    /// Listens for `phrases` in a sound made `gain` times louder. Also returns
-    /// why some phrases were left out: a word missing from the model's
-    /// vocabulary.
+    /// Listens for `phrases`. Also returns why some were left out: a word missing
+    /// from the model's vocabulary.
     pub fn new(
         model: &Rc<Model>,
         phrases: Vec<(String, usize)>,
-        gain: f32,
     ) -> Result<(Self, Vec<String>), String> {
         let (phrases, left_out) = vocabulary_check(phrases, |word| model.knows(word));
         if phrases.is_empty() {
@@ -272,7 +268,6 @@ impl Vosk {
         let vosk = Self {
             recognizer: Recognizer::only(&grammar(&phrases), model)?,
             phrases,
-            gain,
             fed: 0,
         };
         Ok((vosk, left_out))
@@ -295,7 +290,7 @@ impl Vosk {
     /// now: only what came since the last call is decoded.
     pub fn follow(&mut self, samples: &[i16]) {
         let new = samples.get(self.fed..).unwrap_or_default();
-        self.recognizer.feed(new, self.gain);
+        self.recognizer.feed(new);
         self.fed = samples.len();
     }
 
@@ -378,10 +373,10 @@ impl Drop for SpeakerModel {
     }
 }
 
-/// The sample `gain` times louder, clipped to what 16 bits hold.
-#[expect(clippy::cast_possible_truncation, reason = "`as` clips")]
-fn louder(sample: i16, gain: f32) -> i16 {
-    (f32::from(sample) * gain) as i16
+/// The sample twice louder, clipped: a command said softly is heard with more
+/// confidence. Louder still, conversations pass for commands.
+fn louder(sample: i16) -> i16 {
+    sample.saturating_mul(2)
 }
 
 /// Splits the phrases whose every word is `known` from the others, which are
@@ -705,9 +700,9 @@ mod tests {
 
     #[test]
     fn a_loud_sample_is_clipped() {
-        assert_eq!(louder(-300, 2.0), -600);
-        assert_eq!(louder(20000, 2.0), i16::MAX);
-        assert_eq!(louder(-20000, 2.0), i16::MIN);
+        assert_eq!(louder(-300), -600);
+        assert_eq!(louder(20000), i16::MAX);
+        assert_eq!(louder(-20000), i16::MIN);
     }
 
     #[test]

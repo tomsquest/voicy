@@ -1,7 +1,7 @@
 //! `voicy doctor`: checks what voicy needs, and says how to fix what is wrong.
 //! It changes nothing: no download, no config written.
 
-use std::cell::Cell;
+use std::cell::OnceCell;
 use std::collections::BTreeSet;
 use std::ffi::CString;
 use std::io::IsTerminal as _;
@@ -13,9 +13,9 @@ use std::time::{Duration, Instant};
 
 use zbus::Connection;
 
-use crate::config::{self, Action, Config, NotificationKind};
+use crate::config::{self, Action, Config};
 use crate::kwin::Kwin;
-use crate::notify::{self, has_owner};
+use crate::notify::{self, is_there};
 use crate::service::Installed;
 use crate::{audio, open, service, switch, sys, vosk};
 
@@ -48,9 +48,9 @@ pub fn run(path: &Path) -> Result<(), String> {
     println!("Vosk");
     let model = model(&mut report);
     println!("Config");
-    let config = config(&mut report, path, model.as_ref(), bus.as_ref());
+    config(&mut report, path, model.as_ref(), bus.as_ref());
     println!("Microphone");
-    microphone(&mut report, config.as_ref());
+    microphone(&mut report);
     println!("Service");
     service(&mut report, bus.is_some());
     report.end()
@@ -133,7 +133,7 @@ fn desktop(report: &mut Report) -> Option<Connection> {
         }
     };
     report.ok("session D-Bus");
-    if has_owner(&bus, "org.kde.KWin").unwrap_or(false) {
+    if is_there(&bus, "org.kde.KWin") {
         match Kwin::new(bus.clone()).and_then(|kwin| kwin.ask("true")) {
             Ok(_) => report.ok("KWin runs voicy's scripts"),
             Err(message) => report.problem(&message, "switching apps needs KWin's scripts"),
@@ -144,7 +144,7 @@ fn desktop(report: &mut Report) -> Option<Connection> {
             "voicy needs KDE Plasma 6, to switch apps",
         );
     }
-    if has_owner(&bus, "org.kde.StatusNotifierWatcher").unwrap_or(false) {
+    if is_there(&bus, "org.kde.StatusNotifierWatcher") {
         report.ok("system tray");
     } else {
         report.warn(
@@ -214,13 +214,13 @@ fn model(report: &mut Report) -> Option<Rc<vosk::Model>> {
     None
 }
 
-/// The config, or the default one if there is none yet; None if it is wrong.
+/// The config, or the default one if there is none yet.
 fn config(
     report: &mut Report,
     path: &Path,
     model: Option<&Rc<vosk::Model>>,
     bus: Option<&Connection>,
-) -> Option<Config> {
+) {
     let (shown, text) = if path.exists() {
         let text = std::fs::read_to_string(path).map_err(|e| e.to_string());
         (tilde(path), text)
@@ -235,7 +235,7 @@ fn config(
         Ok(config) => config,
         Err(message) => {
             report.problem(&format!("{shown}: {message}"), "fix it: voicy config edit");
-            return None;
+            return;
         }
     };
     report.ok(&format!(
@@ -249,7 +249,6 @@ fn config(
         notifications(report, &config, bus);
     }
     actions(report, &config);
-    Some(config)
 }
 
 /// `path`, with `~` for the home directory.
@@ -262,7 +261,7 @@ fn tilde(path: &Path) -> String {
 
 fn phrases(report: &mut Report, config: &Config, model: &Rc<vosk::Model>) {
     let fix = "voicy command add finds words the model knows";
-    match vosk::Vosk::new(model, config.phrases(), config.listen.gain) {
+    match vosk::Vosk::new(model, config.phrases()) {
         Ok((_, left_out)) => {
             for message in &left_out {
                 report.warn(message, fix);
@@ -272,24 +271,19 @@ fn phrases(report: &mut Report, config: &Config, model: &Rc<vosk::Model>) {
     }
 }
 
-/// Errors are always desktop notifications; Plasma's display only if a command
-/// shows it.
+/// Errors are desktop notifications; what a command does too, but on Plasma, which
+/// has a display for it.
 fn notifications(report: &mut Report, config: &Config, bus: &Connection) {
-    for kind in [NotificationKind::Kde, NotificationKind::Freedesktop] {
-        if kind == NotificationKind::Kde && !config.shows(kind) {
-            continue;
-        }
-        let name = match kind {
-            NotificationKind::Kde => "Plasma's on-screen display",
-            NotificationKind::Freedesktop => "desktop notifications",
-        };
-        let service = notify::service(kind);
-        if has_owner(bus, service).unwrap_or(false) {
+    let plasma = (config.notifications && notify::on_plasma(bus))
+        .then_some((notify::PLASMA, "Plasma's on-screen display"));
+    let errors = (notify::NOTIFICATIONS, "desktop notifications");
+    for (service, name) in plasma.into_iter().chain([errors]) {
+        if is_there(bus, service) {
             report.ok(&format!("notifications: {name}"));
         } else {
             report.warn(
                 &format!("notifications: {service} isn't on D-Bus"),
-                &format!("{name} won't show: they need KDE Plasma"),
+                &format!("{name} won't show: start the desktop's notification service"),
             );
         }
     }
@@ -297,7 +291,7 @@ fn notifications(report: &mut Report, config: &Config, bus: &Connection) {
 
 /// What the config's actions need: apps, tools, a browser, a keyboard.
 fn actions(report: &mut Report, config: &Config) {
-    if config.any_action(|action| matches!(action, Action::Switch { .. })) {
+    if config.any_action(|action| matches!(action, Action::Switch(_))) {
         apps(report, config);
         tool(
             report,
@@ -343,7 +337,7 @@ fn apps(report: &mut Report, config: &Config) {
         .iter()
         .flat_map(|command| &command.actions)
         .filter_map(|action| match action {
-            Action::Switch { app, .. } => Some(app.as_str()),
+            Action::Switch(app) => Some(app.as_str()),
             _ => None,
         })
         .collect();
@@ -405,7 +399,7 @@ fn runnable(file: &Path) -> bool {
 }
 
 /// The microphone opens, and gives audio.
-fn microphone(report: &mut Report, config: Option<&Config>) {
+fn microphone(report: &mut Report) {
     let pipewire = "voicy listens with it: install PipeWire's tools";
     let installed = [
         tool(report, "pw-record", pipewire),
@@ -419,29 +413,17 @@ fn microphone(report: &mut Report, config: Option<&Config>) {
     if installed.contains(&false) {
         return;
     }
-    let Some(config) = config else {
-        report.warn("not checked: the config is wrong", "");
-        return;
-    };
-    let source = config.listen.microphone.as_deref();
     let settings = "check it in the sound settings";
-    // Stopped until opened: a missing one isn't waited for.
-    let opened = Cell::new(None::<Instant>);
-    let stop = || opened.get().is_none_or(|at| at.elapsed() >= LISTEN);
-    let microphone = match audio::microphone(source, stop, config.listen.buffer) {
+    // From the first frame awaited: opening it takes a while.
+    let began = OnceCell::new();
+    let stop = || began.get_or_init(Instant::now).elapsed() >= LISTEN;
+    let microphone = match audio::microphone(stop) {
         Ok(microphone) => microphone,
         Err(message) => {
-            let fix = if source.is_some() {
-                "set listen.microphone to one of them, or remove it for the default: \
-                 voicy config edit"
-            } else {
-                settings
-            };
-            report.problem(&message, fix);
+            report.problem(&message, settings);
             return;
         }
     };
-    opened.set(Some(Instant::now()));
     let name = audio::describe(microphone.source.as_ref());
     let (mut frames, mut sound) = (0, false);
     for frame in microphone.frames {

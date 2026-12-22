@@ -15,10 +15,9 @@
     // Not in the model's vocabulary: spelled as it sounds.
     { "trigger": ["kit g tchat"], "actions": [{ "open": "https://chat.google.com" }] },
     {
-      // Long, and harmful by mistake: voicy must be surer, and hear it whole.
+      // Long, and harmful by mistake: voicy must be surer.
       "trigger": ["kit ferme la fenêtre"],
       "min_confidence": 0.8,
-      "listen": { "while_speaking": false },
       "actions": [{ "open": "https://close.example.com" }]
     }
   ]

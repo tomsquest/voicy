@@ -116,6 +116,27 @@ fn the_desktop_does_what_the_user_says_and_nothing_else() {
     );
 }
 
+#[test]
+fn another_desktop_than_plasma_gets_a_notification() {
+    let mut setup = Setup::new();
+    setup.plasma = false;
+    let recordings = setup.recordings();
+    let said = (recordings.iter())
+        .find(|recording| recording.name.ends_with("_said_kit-terminal"))
+        .unwrap();
+    let mut expected: Vec<_> = (said.expected.iter())
+        .map(|did| match did.strip_prefix("show ") {
+            Some(text) => format!("notify {text}: "),
+            None => did.clone(),
+        })
+        .collect();
+    expected.sort();
+    let mut voicy = Voicy::start("another-desktop", &setup);
+    let log = voicy.hear(&said.samples, Pace::Fast);
+    assert_eq!(voicy.did(&expected, &log), expected, "{log:?}");
+    voicy.stop();
+}
+
 #[derive(PartialEq)]
 enum Kind {
     Missed,
@@ -174,10 +195,12 @@ fn profile() {
         .chain([&talk.samples[..20 * 16_000]])
         .collect();
     let profiles = thread::scope(|scope| {
-        [("only_my_voice", true), ("any voice", false)]
-            .map(|(name, only_my_voice)| {
+        [("only my voice", true), ("any voice", false)]
+            .map(|(name, only_mine)| {
                 let (mut setup, sounds) = (setup.clone(), &sounds);
-                setup.config["listen"]["only_my_voice"] = only_my_voice.into();
+                if !only_mine {
+                    setup.voices = Value::Array(vec![]);
+                }
                 scope.spawn(move || Profile::new(name, &setup, sounds))
             })
             .map(|profile| profile.join().unwrap())
@@ -289,6 +312,8 @@ fn parse_steps(line: &str) -> BTreeMap<&str, f64> {
 struct Setup {
     config: Value,
     voices: Value,
+    /// Whether the desktop is Plasma, or another.
+    plasma: bool,
 }
 
 impl Setup {
@@ -300,6 +325,7 @@ impl Setup {
         Self {
             config: read("config.jsonc"),
             voices: read("voices.json"),
+            plasma: true,
         }
     }
 
@@ -430,13 +456,11 @@ impl Voicy {
         write("config/voicy/config.jsonc", &setup.config.to_string());
         write("data/voicy/voices.json", &setup.voices.to_string());
         fs::create_dir(dir.join("run")).unwrap();
-        let microphone = &setup.voices.as_array().unwrap().last().unwrap()["microphone"];
+        // Where the voice was learnt; no matter which, for any voice.
+        let microphone = setup.voices[0]["microphone"].as_str().unwrap_or("any");
         for (tool, script) in [
             ("pw-record", PW_RECORD),
-            (
-                "pw-dump",
-                &PW_DUMP.replace("MICROPHONE", microphone.as_str().unwrap()),
-            ),
+            ("pw-dump", &PW_DUMP.replace("MICROPHONE", microphone)),
             ("kde-open", "echo \"open $1\" > \"$E2E/did\""),
             ("xdg-settings", "echo firefox.desktop"),
         ] {
@@ -468,7 +492,7 @@ impl Voicy {
             .expect("dbus-daemon");
         let address = lines(bus.0.stdout.take().unwrap()).next().unwrap();
         let (tx, did) = mpsc::channel();
-        let desktop = desktop(&address, &Did(tx.clone()));
+        let desktop = desktop(&address, &Did(tx.clone()), setup.plasma);
         thread::spawn(move || {
             for line in lines(opened) {
                 let _ = tx.send(line);
@@ -664,21 +688,22 @@ END"#;
 
 /// `KWin`, Plasma's on-screen display and the notifications, which tell `did`
 /// what they are asked for.
-fn desktop(address: &str, did: &Did) -> zbus::Connection {
+fn desktop(address: &str, did: &Did, plasma: bool) -> zbus::Connection {
     let scripting = Scripting {
         did: did.clone(),
         scripts: 0,
     };
     zbus::block_on(async {
-        zbus::connection::Builder::address(address)?
+        let mut desktop = zbus::connection::Builder::address(address)?
             .serve_at("/Scripting", scripting)?
             .serve_at("/org/kde/osdService", Osd(did.clone()))?
             .serve_at("/org/freedesktop/Notifications", Notifications(did.clone()))?
             .name("org.kde.KWin")?
-            .name("org.kde.plasmashell")?
-            .name("org.freedesktop.Notifications")?
-            .build()
-            .await
+            .name("org.freedesktop.Notifications")?;
+        if plasma {
+            desktop = desktop.name("org.kde.plasmashell")?;
+        }
+        desktop.build().await
     })
     .unwrap()
 }

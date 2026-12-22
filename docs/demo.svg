@@ -114,6 +114,6 @@
 
  <!-- Its log -->
  <text xml:space="preserve" class="mono log-a" x="36" y="382" style="fill: #3dff8f">ok          kit terminal: switch to org.kde.konsole</text>
- <text xml:space="preserve" class="mono log-b" x="36" y="382" style="fill: #ff8a80">too long    over max_speech_ms (2000)</text>
+ <text xml:space="preserve" class="mono log-b" x="36" y="382" style="fill: #ff8a80">too long    over 2000 ms</text>
  <text xml:space="preserve" class="mono log-c" x="36" y="382" style="fill: #ff8a80">no match    heard nothing</text>
 </svg>

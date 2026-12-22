@@ -17,62 +17,56 @@ enum What {
 /// None if there is no such array, or it is empty.
 pub fn push(text: &str, key: &str, item: &str) -> Option<String> {
     let tokens = tokens(text);
+    let open = root_value(&tokens, key)?;
+    if tokens.get(open)?.what != What::Mark('[') {
+        return None;
+    }
     let mut depth = 0_usize;
-    let mut found = None;
-    for (i, token) in tokens.iter().enumerate() {
+    for (i, token) in tokens.iter().enumerate().skip(open) {
         match token.what {
-            What::Mark('{' | '[') => {
-                depth += 1;
-                let of_key = i >= 2
-                    && tokens[i - 1].what == What::Mark(':')
-                    && tokens[i - 2].what == What::Text(key.into());
-                if depth == 2 && token.what == What::Mark('[') && of_key {
-                    found = Some(i);
-                }
-            }
-            What::Mark('}' | ']') => {
-                depth = depth.checked_sub(1)?;
-                if depth == 1
-                    && let Some(open) = found
-                {
-                    // The last item's end, or the comma after it.
-                    let last = &tokens[i - 1];
-                    return (i - 1 > open).then(|| insert(text, last, item))?;
-                }
-            }
+            What::Mark('{' | '[') => depth += 1,
+            What::Mark('}' | ']') => depth -= 1,
             _ => {}
+        }
+        if depth == 0 {
+            // The last item's end, or the comma after it.
+            return (i - 1 > open).then(|| insert(text, &tokens[i - 1], item))?;
         }
     }
     None
 }
 
-/// `text` with the bare value (a number, true…) at `path`, keys from the root
-/// object, set to `value`; None if there is no such value.
-pub fn set(text: &str, path: &[&str], value: &str) -> Option<String> {
-    let (last, objects) = path.split_last()?;
+/// `text` with the bare value (a number, true…) of its root object's `key` set to
+/// `value`, added first if there is no such key; None if it isn't a bare value.
+pub fn set(text: &str, key: &str, value: &str) -> Option<String> {
     let tokens = tokens(text);
-    let key = |i: usize| match (&tokens.get(i)?.what, &tokens.get(i + 1)?.what) {
-        (What::Text(key), What::Mark(':')) => Some(key.as_str()),
-        _ => None,
+    let Some(old) = root_value(&tokens, key) else {
+        let root = tokens
+            .first()
+            .filter(|token| token.what == What::Mark('{'))?;
+        let (before, after) = text.split_at(root.at + 1);
+        return Some(format!("{before}\n  \"{key}\": {value},{after}"));
     };
-    // The key of each object or array the token is in; the root's is "".
-    let mut keys: Vec<&str> = vec![];
-    for (i, token) in tokens.iter().enumerate() {
-        match token.what {
-            What::Mark('{' | '[') => keys.push(i.checked_sub(2).and_then(key).unwrap_or("")),
-            What::Mark('}' | ']') => {
-                keys.pop()?;
-            }
-            What::Text(_) if key(i) == Some(*last) && keys.get(1..) == Some(objects) => {
-                let old = tokens.get(i + 2)?;
-                let What::Text(old_value) = &old.what else {
-                    return None;
-                };
-                if text[old.at..].starts_with(['"', '\'']) {
-                    return None;
-                }
-                let end = old.at + old_value.len();
-                return Some(format!("{}{value}{}", &text[..old.at], &text[end..]));
+    let old = tokens.get(old)?;
+    let What::Text(old_value) = &old.what else {
+        return None;
+    };
+    if text[old.at..].starts_with(['"', '\'']) {
+        return None;
+    }
+    let end = old.at + old_value.len();
+    Some(format!("{}{value}{}", &text[..old.at], &text[end..]))
+}
+
+/// The index of the token which starts the value of the root object's `key`.
+fn root_value(tokens: &[Token], key: &str) -> Option<usize> {
+    let mut depth = 0_usize;
+    for (i, pair) in tokens.windows(2).enumerate() {
+        match &pair[0].what {
+            What::Mark('{' | '[') => depth += 1,
+            What::Mark('}' | ']') => depth = depth.checked_sub(1)?,
+            What::Text(name) if depth == 1 && name == key && pair[1].what == What::Mark(':') => {
+                return Some(i + 2);
             }
             _ => {}
         }
@@ -198,16 +192,22 @@ mod tests {
     fn a_value_is_set_in_place() {
         let text = "{\n  // why\n  a: 0.6, // a\n  \"b\": {\"a\": 1, c: [{a: 2}]},\n  d: \"x\"\n}";
         assert_eq!(
-            set(text, &["a"], "0.7").unwrap(),
+            set(text, "a", "0.7").unwrap(),
             text.replace("a: 0.6", "a: 0.7")
         );
-        assert_eq!(
-            set(text, &["b", "a"], "3.0").unwrap(),
-            text.replace("\"a\": 1", "\"a\": 3.0")
-        );
-        for none in [&["c"][..], &["b", "c"], &["d"], &["b"], &["a", "a"]] {
-            assert_eq!(set(text, none, "1"), None, "{none:?}");
+        for none in ["b", "d"] {
+            assert_eq!(set(text, none, "1"), None, "{none}");
         }
+    }
+
+    #[test]
+    fn a_value_missing_is_added() {
+        let text = "// why\n{\n  b: [{a: 1}]\n}";
+        assert_eq!(
+            set(text, "a", "0.7").unwrap(),
+            "// why\n{\n  \"a\": 0.7,\n  b: [{a: 1}]\n}"
+        );
+        assert_eq!(set("[]", "a", "1"), None);
     }
 
     #[test]

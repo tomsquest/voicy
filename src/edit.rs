@@ -97,8 +97,8 @@ impl Check {
             }
         };
         // Vosk failing to load (offline, say) isn't the config's fault.
-        let loaded = vosk::Model::load()
-            .and_then(|model| vosk::Vosk::new(&model, config.phrases(), config.listen.gain));
+        let loaded =
+            vosk::Model::load().and_then(|model| vosk::Vosk::new(&model, config.phrases()));
         let problems = match loaded {
             Ok((_vosk, left_out)) => left_out,
             Err(message) => vec![format!("phrases not checked: {message}")],

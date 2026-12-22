@@ -36,12 +36,12 @@ use actions::Actor;
 use cli::Mode;
 use config::Config;
 use eager::{Eager, Look};
-use filter::Rejection;
+use filter::{MAX_SPEECH, MAX_SPEECH_FRAMES, Rejection};
 use log::{Line, Noises, Outcome, Steps, Tally, timed};
 use notify::{Alerts, Notifier};
 use paused::Paused;
 use record::Recorder;
-use segmenter::{Frame, Moment, Segment, Segmenter};
+use segmenter::{EARLY_SILENCE, END_SILENCE, Frame, Moment, Segment, Segmenter};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 use tray::Request;
@@ -255,7 +255,7 @@ fn listen(
     let (mut ears, left_out) = Ears::new(respond)?;
     warn(&left_out);
     // Rather any voice than none: voicy must listen.
-    match Voices::to_obey(&config).and_then(|voices| ears.obey_only(voices)) {
+    match Voices::load().and_then(|voices| ears.obey_only(voices)) {
         Ok(()) if ears.voices.is_empty() => {}
         Ok(()) => eprintln!(
             "obeys only the {} learnt",
@@ -269,8 +269,7 @@ fn listen(
         sys::plural(ears.vosk.phrases().len(), "phrase"),
         started.elapsed().as_secs_f32()
     );
-    eprintln!("settings: {}", log::settings(&config));
-    ears.recorder = config.debug.record_dir.clone().and_then(|dir| {
+    ears.recorder = config.record_dir.clone().and_then(|dir| {
         Recorder::new(dir.clone())
             .inspect(|_| eprintln!("recording each decoded segment into {}", dir.display()))
             .inspect_err(|message| eprintln!("warning: not recording: {message}"))
@@ -278,11 +277,7 @@ fn listen(
     });
     let audio::Microphone {
         source, mut frames, ..
-    } = audio::microphone(
-        config.listen.microphone.as_deref(),
-        || requests.interrupting(),
-        config.listen.buffer,
-    )?;
+    } = audio::microphone(|| requests.interrupting())?;
     eprintln!("listening on {}", audio::describe(source.as_ref()));
     if let Some(source) = &source
         && !ears.voices.is_empty()
@@ -353,14 +348,14 @@ impl<'a> Ears<'a> {
         respond: Respond<'a>,
     ) -> Result<(Self, Vec<String>), String> {
         let config = respond.config;
-        let (vosk, left_out) = vosk::Vosk::new(model, config.phrases(), config.listen.gain)?;
+        let (vosk, left_out) = vosk::Vosk::new(model, config.phrases())?;
         let ears = Self {
             respond,
             recorder: None,
             voices: Voices::default(),
             vosk,
             detector: earshot::Detector::default(),
-            segmenter: segmenter(&config.listen),
+            segmenter: Segmenter::default(),
             eager: Eager::default(),
             obeyed: None,
             noises: Noises::default(),
@@ -382,7 +377,7 @@ impl<'a> Ears<'a> {
     fn forget(&mut self) {
         self.vosk.forget();
         self.detector.reset();
-        self.segmenter = segmenter(&self.respond.config.listen);
+        self.segmenter = Segmenter::default();
         self.eager = Eager::default();
         self.obeyed = None;
         self.noises = Noises::default();
@@ -397,8 +392,6 @@ impl<'a> Ears<'a> {
         }
         let (speech_prob, took) = timed(|| self.detector.predict(&frame[..]).as_f32());
         self.stats.steps.sum("detect", took);
-        let (early_silence, end_silence) =
-            (self.segmenter.early_silence(), self.segmenter.end_silence());
         let (moment, segment) = self.segmenter.push(frame, speech_prob)?;
         let ended = moment == Moment::End;
         if ended {
@@ -410,14 +403,13 @@ impl<'a> Ears<'a> {
                 self.obeyed = None;
                 // Another command may follow closely, unless the user went on
                 // talking.
-                if segment.speech.saturating_sub(obeyed) <= self.respond.config.listen.max_speech {
+                if segment.speech.saturating_sub(obeyed) <= MAX_SPEECH {
                     self.segmenter.forget_speech();
                 }
             }
             return None;
         }
-        let config = self.respond.config;
-        if let Some(rejection) = Rejection::of(segment, &config.listen) {
+        if let Some(rejection) = Rejection::of(segment) {
             if !ended {
                 return None;
             }
@@ -431,16 +423,14 @@ impl<'a> Ears<'a> {
             return Some(self.reject(rejection, &segment));
         }
         let silence = match moment {
-            Moment::Speech if config.any_while_speaking() && self.eager.is_due(segment.speech) => {
-                Duration::ZERO
-            }
+            Moment::Speech if self.eager.is_due(segment.speech) => Duration::ZERO,
             Moment::Speech | Moment::Quiet => {
                 let ((), took) = timed(|| self.vosk.follow(&segment.samples));
                 self.stats.steps.sum("follow", took);
                 return None;
             }
-            Moment::Pause => early_silence,
-            Moment::End => end_silence,
+            Moment::Pause => EARLY_SILENCE,
+            Moment::End => END_SILENCE,
         };
         // What each step took, after the end of speech.
         let mut steps = Steps::default();
@@ -494,7 +484,7 @@ impl<'a> Ears<'a> {
     /// The noises since the last speech, when nothing comes after them.
     fn noises_left(&mut self) -> Option<Heard> {
         let noises = std::mem::take(&mut self.noises);
-        log::only_noises(noises, &self.respond.config.listen).map(|line| Heard {
+        log::only_noises(noises).map(|line| Heard {
             line,
             obeyed: None,
             kept: false,
@@ -506,7 +496,7 @@ impl<'a> Ears<'a> {
     fn reject(&mut self, rejection: Rejection, segment: &Segment) -> Heard {
         // Too long, its start will do, and may be decoded already.
         let (close, samples) = match rejection {
-            Rejection::Long { max } => (false, segment.start(max)),
+            Rejection::Long => (false, segment.start(MAX_SPEECH_FRAMES)),
             Rejection::Close { .. } | Rejection::Short => (true, &segment.samples[..]),
         };
         let (decision, took) =
@@ -546,10 +536,6 @@ impl<'a> Ears<'a> {
     }
 }
 
-fn segmenter(listen: &config::Listen) -> Segmenter {
-    Segmenter::new(listen.early_silence, listen.end_silence, listen.min_speech)
-}
-
 /// What voicy does with what it heard.
 struct Respond<'a> {
     config: &'a Config,
@@ -587,16 +573,9 @@ impl<'a> Respond<'a> {
 
     /// What was heard, while the user still speaks.
     fn look(&self, decision: &vosk::Decision) -> Look {
-        let config = self.config;
-        let min_confidence = |i| {
-            config
-                .min_confidence(i)
-                .max(config.listen.while_speaking_confidence)
-        };
+        let min_confidence = |i| self.config.min_confidence(i).max(eager::MIN_CONFIDENCE);
         match decision.sure(min_confidence) {
-            Some(command) if config.while_speaking(command) => Look::Command(command),
-            // Obeyed in the pause that follows it.
-            Some(_) => Look::Maybe,
+            Some(command) => Look::Command(command),
             None if decision.may_start => Look::Maybe,
             None => Look::Other,
         }
@@ -731,15 +710,12 @@ mod tests {
     /// ~/.cache/voicy, as voicy itself does.
     #[test]
     fn recordings_ask_for_the_right_commands() {
-        let mut config = replay::recordings_config();
-        for while_speaking in [true, false] {
-            config.listen.while_speaking = while_speaking;
-            let mut ears = ears(&config);
-            for (name, expected) in RECORDINGS {
-                let lines = hear_all(&mut ears, &recording(name));
-                assert_eq!(lines.len(), 1, "{name}: one segment: {lines:?}");
-                assert!(lines[0].starts_with(expected), "{name}: {}", lines[0]);
-            }
+        let config = replay::recordings_config();
+        let mut ears = ears(&config);
+        for (name, expected) in RECORDINGS {
+            let lines = hear_all(&mut ears, &recording(name));
+            assert_eq!(lines.len(), 1, "{name}: one segment: {lines:?}");
+            assert!(lines[0].starts_with(expected), "{name}: {}", lines[0]);
         }
     }
 
@@ -764,16 +740,17 @@ mod tests {
     #[test]
     fn a_command_may_follow_another_closely() {
         let mut config = replay::recordings_config();
-        for while_speaking in [true, false] {
-            config.listen.while_speaking = while_speaking;
-            if !while_speaking {
-                // Obeyed at the end of its segment.
-                config.listen.early_silence = 2 * config.listen.end_silence;
+        for at_the_end in [false, true] {
+            if at_the_end {
+                // It may be the start of another: obeyed once its segment ends.
+                let mut longer = config.commands[0].clone();
+                longer.trigger = vec!["go terminal claude".into()];
+                config.commands.push(longer);
             }
             let mut ears = ears(&config);
             let (first, second) = (recording("go-terminal"), recording("go-claude"));
             let first_end = first.iter().rposition(loud).unwrap();
-            // The VAD measures 448 ms: between end_silence and min_gap.
+            // The VAD measures 448 ms: between END_SILENCE and MIN_GAP.
             let frames = first[..first_end + 2].iter().chain(from_speech(&second));
             let lines = hear_all(&mut ears, frames);
             assert_eq!(lines.len(), 2, "{lines:?}");
@@ -793,7 +770,7 @@ mod tests {
         for _ in 0..4 {
             frames.extend(&talk[start..=end]);
         }
-        // The VAD measures 416 ms: between end_silence and min_gap.
+        // The VAD measures 416 ms: between END_SILENCE and MIN_GAP.
         frames.extend(&talk[end + 1..end + 12]);
         frames.extend(from_speech(&command));
         let lines = hear_all(&mut ears, &frames);
@@ -813,7 +790,6 @@ mod tests {
         let mut config = replay::recordings_config();
         // Never sure enough to obey.
         config.min_confidence = 2.0;
-        config.listen.while_speaking_confidence = 2.0;
         let (talk, command) = (recording("quoi"), recording("go-claude"));
         let loud_part = |recording: &[Frame]| {
             let end = recording.iter().rposition(loud).unwrap();
@@ -826,20 +802,15 @@ mod tests {
         long.extend(vec![[0; 256]; 40]);
         let talk_end = talk.iter().rposition(loud).unwrap();
         let close = [&talk[..talk_end + 12], &long[..]].concat();
-        // Each of the frames between two looks may be the last short enough.
-        for frame in 0..4 {
-            config.listen.max_speech =
-                Duration::from_millis(1600) + segmenter::FRAME_DURATION * frame;
-            let mut ears = ears(&config);
-            for frames in [&long, &close] {
-                let lines = hear_all(&mut ears, frames);
-                let line = lines.last().unwrap();
-                assert!(
-                    line.starts_with("dropped     go claude: too long, "),
-                    "{lines:?}"
-                );
-                ears.forget();
-            }
+        let mut ears = ears(&config);
+        for frames in [&long, &close] {
+            let lines = hear_all(&mut ears, frames);
+            let line = lines.last().unwrap();
+            assert!(
+                line.starts_with("dropped     go claude: too long, "),
+                "{lines:?}"
+            );
+            ears.forget();
         }
     }
 
@@ -853,29 +824,26 @@ mod tests {
 
     #[test]
     fn only_the_voice_learnt_is_obeyed() {
-        let mut config = replay::recordings_config();
+        let config = replay::recordings_config();
         let speeches = ["go-code", "go-firefox"].map(|name| recording(name).concat());
         let mut vosk = ears(&config).vosk;
         vosk.print_voices().unwrap();
         let voices = Voices::of(&mut vosk, &speeches);
-        for while_speaking in [true, false] {
-            config.listen.while_speaking = while_speaking;
-            let mut ears = ears(&config);
-            ears.obey_only(voices.clone()).unwrap();
+        let mut ears = ears(&config);
+        ears.obey_only(voices).unwrap();
 
-            let lines = hear_all(&mut ears, &recording("go-terminal"));
-            assert_eq!(lines.len(), 1, "{lines:?}");
-            assert!(lines[0].contains("ok          go terminal:"), "{lines:?}");
+        let lines = hear_all(&mut ears, &recording("go-terminal"));
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("ok          go terminal:"), "{lines:?}");
 
-            ears.forget();
-            // Said once, whatever the looks and pauses before the end.
-            let lines = hear_all(&mut ears, &by_another(&recording("go-terminal")));
-            assert_eq!(lines.len(), 1, "{lines:?}");
-            assert!(
-                lines[0].starts_with("other voice go terminal: "),
-                "{lines:?}"
-            );
-        }
+        ears.forget();
+        // Said once, whatever the looks and pauses before the end.
+        let lines = hear_all(&mut ears, &by_another(&recording("go-terminal")));
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].starts_with("other voice go terminal: "),
+            "{lines:?}"
+        );
     }
 
     #[test]
@@ -890,14 +858,15 @@ mod tests {
 
     #[test]
     fn a_command_too_short_is_a_noise_left() {
-        let mut config = replay::recordings_config();
-        config.listen.min_speech = Duration::from_millis(1900);
+        let config = replay::recordings_config();
         let mut ears = ears(&config);
-        let lines = hear_all(&mut ears, &recording("go-claude"));
+        let command = recording("go-claude");
+        let start = &from_speech(&command)[..10];
+        let lines = hear_all(&mut ears, start.iter().chain(&vec![[0; 256]; 40]));
         assert!(lines.is_empty(), "{lines:?}");
         let line = ears.noises_left().unwrap().line;
         assert!(
-            line.starts_with("too short   under min_speech_ms (1900) | noises=1 "),
+            line.starts_with("too short   under 200 ms | noises=1 "),
             "{line}"
         );
         assert!(ears.noises_left().is_none());

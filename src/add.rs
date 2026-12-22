@@ -8,11 +8,12 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use crate::config::{self, Action, Command, CommandListen, CommandNotification, Config};
+use crate::config::{self, Action, Command, Config};
+use crate::filter::Rejection;
 use crate::replay::{self, Mistakes, Recording};
-use crate::segmenter::{FRAME_DURATION, Frame, Moment};
+use crate::segmenter::{FRAME_DURATION, Frame, Moment, Segmenter};
 use crate::vosk::Model;
-use crate::{Ears, Respond, audio, jsonc, segmenter, service, switch, sys};
+use crate::{Ears, Respond, audio, jsonc, service, switch, sys};
 
 /// How many times the user says the phrase.
 const TAKES: usize = 3;
@@ -33,7 +34,7 @@ pub fn run(path: &Path, phrase: Option<&str>) -> Result<(), String> {
             checked(phrase, &config)
         })?,
     };
-    let (action, text) = ask_action()?;
+    let action = ask_action()?;
 
     let triggers = match Unknown::of(&phrase, |word| model.knows(word)) {
         None => vec![phrase.clone()],
@@ -46,7 +47,7 @@ pub fn run(path: &Path, phrase: Option<&str>) -> Result<(), String> {
             if !sys::ask("Ready?", true)? {
                 return Err("nothing added".into());
             }
-            let takes = record(&config, &phrase)?;
+            let takes = record(&phrase)?;
             println!("Trying spellings...");
             let spellings = spellings(&unknown, &model, &config, &takes)?;
             choose(&spellings, |triggers| {
@@ -55,7 +56,7 @@ pub fn run(path: &Path, phrase: Option<&str>) -> Result<(), String> {
         }
     };
 
-    let entry = entry(&phrase, &triggers, &action, text.as_deref());
+    let entry = entry(&phrase, &triggers, &action);
     println!("\n{entry}\n");
     if !sys::ask(&format!("Add it to {}?", path.display()), true)? {
         return Err("nothing added".into());
@@ -105,9 +106,8 @@ fn until_right<T>(
     }
 }
 
-/// The action, its key and value in the config, and the notification's text if the
-/// default one would say little.
-fn ask_action() -> Result<((&'static str, String), Option<String>), String> {
+/// The action, its key and value in the config.
+fn ask_action() -> Result<(&'static str, String), String> {
     println!(
         "\nWhat does it do?\n  1. switch to an app\n  2. open a web page\n  3. run a shell command\n  4. press keys"
     );
@@ -119,19 +119,14 @@ fn ask_action() -> Result<((&'static str, String), Option<String>), String> {
         _ => Err("1, 2, 3 or 4".into()),
     })?;
     if key == "switch" {
-        return Ok(((key, ask_app(question)?), None));
+        return Ok((key, ask_app(question)?));
     }
-    let action = until_right(question, |answer| {
+    until_right(question, |answer| {
         // The config's own checks.
         serde_json::from_value::<Action>(json!({ key: answer }))
             .map(|_| (key, answer.to_owned()))
             .map_err(|e| e.to_string())
-    })?;
-    if key == "open" {
-        return Ok((action, None));
-    }
-    let text = sys::prompt("What to show when it's heard? e.g. Dictate (Enter: the action)")?;
-    Ok((action, text.filter(|text| !text.is_empty())))
+    })
 }
 
 /// An app's desktop file id.
@@ -217,7 +212,7 @@ fn spellings(
 ) -> Result<Vec<Spelling>, String> {
     let mut transcripts = vec![];
     for take in takes {
-        transcripts.push(model.transcripts(take, config.listen.gain)?);
+        transcripts.push(model.transcripts(take)?);
     }
     let existing = config.phrases();
     let candidates = candidates(unknown, &transcripts)
@@ -246,10 +241,8 @@ fn mistakes(
     // The actions don't matter: none is done.
     config.commands.push(Command {
         trigger: triggers.to_vec(),
-        actions: vec![Action::Wait(Duration::ZERO)],
         min_confidence: None,
-        listen: CommandListen::default(),
-        notification: CommandNotification::default(),
+        ..config.commands[0].clone()
     });
     let recordings: Vec<Recording> = takes
         .iter()
@@ -355,27 +348,22 @@ fn chosen(
 
 /// Records the user saying `phrase`, [`TAKES`] times. voicy's service is stopped
 /// meanwhile: it would obey what it hears.
-fn record(config: &Config, phrase: &str) -> Result<Vec<Vec<i16>>, String> {
+fn record(phrase: &str) -> Result<Vec<Vec<i16>>, String> {
     let paused = service::suspend()?;
     // Dropped before the service starts again, which needs it.
     let _bus = switch::session_bus()?;
     let audio::Microphone {
         source, mut frames, ..
-    } = audio::microphone(
-        config.listen.microphone.as_deref(),
-        || paused.interrupted(),
-        config.listen.buffer,
-    )?;
+    } = audio::microphone(|| paused.interrupted())?;
     println!("Listening on {}.", audio::describe(source.as_ref()));
     let takes = (1..=TAKES)
         .map(|n| {
             println!("  {n}/{TAKES}: say \"{phrase}\"");
-            if let Some(samples) = take(&mut frames, config)? {
+            if let Some(samples) = take(&mut frames)? {
                 return Ok(samples);
             }
             println!("    nothing heard: once more");
-            take(&mut frames, config)?
-                .ok_or_else(|| "nothing heard: is it the right microphone?".into())
+            take(&mut frames)?.ok_or_else(|| "nothing heard: is it the right microphone?".into())
         })
         .collect();
     if paused.interrupted() {
@@ -387,10 +375,9 @@ fn record(config: &Config, phrase: &str) -> Result<Vec<Vec<i16>>, String> {
 /// The next speech as long as a command; None if none starts in time.
 fn take(
     frames: &mut impl Iterator<Item = Result<Frame, String>>,
-    config: &Config,
 ) -> Result<Option<Vec<i16>>, String> {
     let mut detector = earshot::Detector::default();
-    let mut segmenter = segmenter(&config.listen);
+    let mut segmenter = Segmenter::default();
     let (mut listened, mut speaking) = (Duration::ZERO, false);
     while speaking || listened < TAKE {
         let frame = frames.next().ok_or("the microphone stopped")??;
@@ -401,11 +388,14 @@ fn take(
         let Some((Moment::End, segment)) = heard else {
             continue;
         };
-        if segment.speech > config.listen.max_speech {
-            println!("    too long: once more");
-            listened = Duration::ZERO;
-        } else if segment.speech >= config.listen.min_speech {
-            return Ok(Some(segment.samples.clone()));
+        match Rejection::of(segment) {
+            Some(Rejection::Long) => {
+                println!("    too long: once more");
+                listened = Duration::ZERO;
+            }
+            Some(Rejection::Short) => {}
+            // Close to one too long, maybe.
+            Some(Rejection::Close { .. }) | None => return Ok(Some(segment.samples.clone())),
         }
     }
     Ok(None)
@@ -413,24 +403,13 @@ fn take(
 
 /// The command, as the config writes it. A comment keeps the phrase as the user
 /// knows it, when it is spelled otherwise.
-fn entry(
-    phrase: &str,
-    triggers: &[String],
-    (key, value): &(&str, String),
-    text: Option<&str>,
-) -> String {
+fn entry(phrase: &str, triggers: &[String], (key, value): &(&str, String)) -> String {
     let mut lines = vec![];
     if triggers.iter().all(|trigger| trigger != phrase) {
         lines.push(format!("// \"{phrase}\", in words the model knows."));
     }
     let triggers: Vec<String> = triggers.iter().map(|t| json!(t).to_string()).collect();
     lines.push(format!("\"trigger\": [{}],", triggers.join(", ")));
-    if let Some(text) = text {
-        lines.push(format!(
-            "\"notification\": {{ \"text\": {} }},",
-            json!(text)
-        ));
-    }
     lines.push(format!("\"actions\": [{{ \"{key}\": {} }}]", json!(value)));
     format!("    {{\n      {}\n    }}", lines.join("\n      "))
 }
@@ -467,18 +446,12 @@ mod tests {
     #[test]
     fn the_entry_is_a_command() {
         let action = ("run", "echo \"a\"".to_owned());
-        let text = entry(
-            "go dictate",
-            &["go dictée".into()],
-            &action,
-            Some("Dictate"),
-        );
+        let text = entry("go dictate", &["go dictée".into()], &action);
         assert!(text.contains("// \"go dictate\""), "{text}");
         let command: Command = json5::from_str(&text).unwrap();
         assert_eq!(command.trigger, ["go dictée"]);
         assert_eq!(command.actions, [Action::Run("echo \"a\"".into())]);
-        assert_eq!(command.notification.text.as_deref(), Some("Dictate"));
-        let text = entry("go dictée", &["go dictée".into()], &action, None);
+        let text = entry("go dictée", &["go dictée".into()], &action);
         assert!(!text.contains("//"), "{text}");
     }
 
@@ -507,7 +480,7 @@ mod tests {
     fn the_config_stays_right() {
         let config = include_str!("config.jsonc");
         let action = ("keys", "enter".to_owned());
-        let entry = |phrase: &str| entry(phrase, &[phrase.into()], &action, None);
+        let entry = |phrase: &str| entry(phrase, &[phrase.into()], &action);
         assert!(added(config, &entry("go dictée")).is_some());
         let there = Config::parse(config).unwrap().commands[0]
             .first_phrase()

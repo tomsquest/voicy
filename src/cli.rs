@@ -45,8 +45,8 @@ The commands you can say:
 Your voice and microphone:
   learn [folder]        record you saying each phrase, then talking: learn your
                         voice on this microphone, the only one voicy then
-                        obeys, and suggest the settings that hear you best;
-                        on a folder of recordings, only suggest
+                        obeys, and suggest the min_confidence that hears you
+                        best; on a folder of recordings, only suggest
   replay <folder>       play a folder of recordings to voicy, with no action,
                         and count its mistakes
 

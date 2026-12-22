@@ -1,10 +1,8 @@
-//! Learns the user's voice on this microphone, and suggests the settings that
-//! hear it best: records the user, then replays the recordings with many
-//! settings.
+//! Learns the user's voice on this microphone, and suggests the `min_confidence`
+//! that hears it best: records the user, then replays the recordings with several.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use crate::audio::Source;
@@ -24,17 +22,8 @@ const AFTER: Duration = Duration::from_millis(800);
 /// Speech without a command, where any command is a mistake.
 const TALK: Duration = Duration::from_secs(60);
 
-const GAINS: [f32; 4] = [1.0, 1.5, 2.0, 3.0];
-const MIN_CONFIDENCES: [f64; 5] = [0.5, 0.6, 0.7, 0.8, 0.9];
-const WHILE_SPEAKING_CONFIDENCES: [f64; 2] = [0.9, 1.0];
-
-/// What `voicy learn` tunes.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Settings {
-    min_confidence: f64,
-    gain: f32,
-    while_speaking_confidence: f64,
-}
+/// The `min_confidence`s tried.
+const TRIED: [f64; 5] = [0.5, 0.6, 0.7, 0.8, 0.9];
 
 /// `voicy learn`: from the recordings in `dir`, or from new ones.
 pub fn run(path: &Path, dir: Option<PathBuf>) -> Result<(), String> {
@@ -52,38 +41,33 @@ pub fn run(path: &Path, dir: Option<PathBuf>) -> Result<(), String> {
     {
         warn(&[format!("your voice isn't learnt: {e}")]);
     }
-    // The settings are tried as voicy listens: obeying only these.
+    // Tried as voicy listens: obeying only these.
     let voices = usable_voices(&config).unwrap_or_else(|e| {
         warn(&[format!("any voice is obeyed: {e}")]);
         Voices::default()
     });
-    let current = Settings::of(&config);
-    let tries = grid(current);
+    let current = config.min_confidence;
     println!(
-        "\nTrying {} settings on {}. The more recordings, the longer: about\n\
-         a minute for a new session...",
-        tries.len(),
+        "\nTrying other values of min_confidence on {}...",
         replay::describe(&recordings)
     );
-    let results = try_all(&config, &recordings, &voices, &tries)?;
-    let (now, best) = (results[0].1, best(&results));
-    println!("\nYour settings: {now}");
-    if best.0 == current {
-        println!("No other does better: keep them.");
+    let results = try_all(&config, &recordings, &voices, &to_try(current))?;
+    let (now, (best, mistakes)) = (results[0].1, best(&results));
+    println!("\nYour min_confidence, {current:?}: {now}");
+    if same(best, current) {
+        println!("No other does better: keep it.");
     } else {
-        println!("Suggested:     {}\n\n{}\n", best.1, best.0);
-        if now.total() - best.1.total() == 1 {
+        println!("Suggested, {best:?}: {mistakes}\n");
+        if now.total() - mistakes.total() == 1 {
             println!("Only one mistake fewer: it may be chance. Kept.");
-        } else if sys::ask("Apply them?", true)? {
-            let missing = apply(path, current, best.0)?;
-            println!("Applied to {}.", path.display());
-            if !missing.is_empty() {
-                println!("Not there, to add by hand: {}", missing.join(", "));
+        } else if sys::ask("Apply it?", true)? {
+            // The recordings' place comes last: say it all the same.
+            if let Err(e) = apply(path, best).and_then(|()| service::reload()) {
+                warn(&[e]);
             }
-            service::reload()?;
         }
     }
-    print_hard_phrases(&best.0.applied(&config), &recordings, voices)?;
+    print_hard_phrases(&with(&config, best), &recordings, voices)?;
     println!("\nThe recordings are in {}", dir.display());
     if recorded.is_some() {
         println!(
@@ -94,92 +78,37 @@ pub fn run(path: &Path, dir: Option<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
-impl Settings {
-    fn of(config: &Config) -> Self {
-        Self {
-            min_confidence: config.min_confidence,
-            gain: config.listen.gain,
-            while_speaking_confidence: config.listen.while_speaking_confidence,
-        }
-    }
-
-    fn applied(self, config: &Config) -> Config {
-        let mut config = config.clone();
-        config.min_confidence = self.min_confidence;
-        config.listen.gain = self.gain;
-        config.listen.while_speaking_confidence = self.while_speaking_confidence;
-        config
-    }
-
-    /// Where each is in the config, and its value there.
-    fn entries(self) -> [(&'static [&'static str], String); 3] {
-        [
-            (&["min_confidence"], format!("{:?}", self.min_confidence)),
-            (&["listen", "gain"], format!("{:?}", self.gain)),
-            (
-                &["listen", "while_speaking_confidence"],
-                format!("{:?}", self.while_speaking_confidence),
-            ),
-        ]
-    }
-
-    /// How far from `other`: between settings that do as well, the nearest to
-    /// the user's wins.
-    fn distance(self, other: Self) -> f64 {
-        (self.min_confidence - other.min_confidence).abs()
-            + f64::from((self.gain - other.gain).abs())
-            + (self.while_speaking_confidence - other.while_speaking_confidence).abs()
-    }
+fn with(config: &Config, min_confidence: f64) -> Config {
+    let mut config = config.clone();
+    config.min_confidence = min_confidence;
+    config
 }
 
-impl std::fmt::Display for Settings {
-    /// As the config writes them.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "\"min_confidence\": {:?}\n\nand in \"listen\":\n\n\
-             \"gain\": {:?}\n\"while_speaking_confidence\": {:?}",
-            self.min_confidence, self.gain, self.while_speaking_confidence
-        )
-    }
+fn same(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-9
 }
 
-/// The settings to try: `current` first, then every other.
-fn grid(current: Settings) -> Vec<Settings> {
-    let mut grid = vec![current];
-    for gain in GAINS {
-        for min_confidence in MIN_CONFIDENCES {
-            for while_speaking_confidence in WHILE_SPEAKING_CONFIDENCES {
-                let settings = Settings {
-                    min_confidence,
-                    gain,
-                    while_speaking_confidence,
-                };
-                // voicy takes the higher of the two: lower does the same.
-                if while_speaking_confidence >= min_confidence && settings != current {
-                    grid.push(settings);
-                }
-            }
-        }
-    }
-    grid
+/// `current` first, then every other.
+fn to_try(current: f64) -> Vec<f64> {
+    let others = TRIED.into_iter().filter(|&other| !same(other, current));
+    std::iter::once(current).chain(others).collect()
 }
 
-/// The fewest mistakes, the first of `results` being the user's settings.
-fn best(results: &[(Settings, Mistakes)]) -> (Settings, Mistakes) {
-    let (current, now) = results[0];
-    results
-        .iter()
-        .copied()
+/// The fewest mistakes, the first of `results` being the user's `min_confidence`;
+/// between equals, the nearest to it.
+fn best(results: &[(f64, Mistakes)]) -> (f64, Mistakes) {
+    let (current, _) = results[0];
+    let distance = |confidence: f64| (confidence - current).abs();
+    (results.iter().copied())
         .min_by(|(a, x), (b, y)| {
-            (x.total().cmp(&y.total())).then(a.distance(current).total_cmp(&b.distance(current)))
+            (x.total().cmp(&y.total())).then(distance(*a).total_cmp(&distance(*b)))
         })
-        .unwrap_or((current, now))
+        .unwrap_or(results[0])
 }
 
 /// The voices voicy obeys, once it can tell them from others.
 fn usable_voices(config: &Config) -> Result<Voices, String> {
-    let voices = Voices::to_obey(config)?;
+    let voices = Voices::load()?;
     let (mut ears, _) = Ears::new(Respond::nothing(config))?;
     ears.obey_only(voices.clone())?;
     Ok(voices)
@@ -191,7 +120,7 @@ fn learn_voice(
     recordings: &[Recording],
     microphone: &Source,
 ) -> Result<(), String> {
-    let (mut vosk, _) = Vosk::new(&Model::load()?, config.phrases(), config.listen.gain)?;
+    let (mut vosk, _) = Vosk::new(&Model::load()?, config.phrases())?;
     vosk.print_voices()?;
     let prints: Vec<Vec<f32>> = recordings
         .iter()
@@ -210,65 +139,52 @@ fn learn_voice(
         prints.len(),
         &similarities[..similarities.len().min(3)]
     );
-    if config.listen.only_my_voice {
-        let voices = sys::plural(voices.len(), "voice");
-        println!("From now on, voicy obeys only the {voices} learnt.");
-    } else {
-        println!("voicy obeys any voice all the same: listen.only_my_voice is false.");
-    }
+    println!(
+        "From now on, voicy obeys only the {} learnt.",
+        sys::plural(voices.len(), "voice")
+    );
     Ok(())
 }
 
-/// Writes the `settings` that differ from `current` into the config at `path`,
-/// comments kept. Returns those the config doesn't spell out, as `key: value`.
-fn apply(path: &Path, current: Settings, settings: Settings) -> Result<Vec<String>, String> {
-    let mut text = std::fs::read_to_string(path).map_err(sys::at(path))?;
-    let mut missing = vec![];
-    for ((key, value), (_, old)) in settings.entries().into_iter().zip(current.entries()) {
-        if old == value {
-            continue;
-        }
-        match jsonc::set(&text, key, &value) {
-            Some(set) => text = set,
-            None => missing.push(format!("{}: {value}", key.join("."))),
-        }
-    }
+/// Writes `min_confidence` into the config at `path`, comments kept.
+fn apply(path: &Path, min_confidence: f64) -> Result<(), String> {
+    let text = std::fs::read_to_string(path).map_err(sys::at(path))?;
+    let value = format!("{min_confidence:?}");
+    let text = jsonc::set(&text, "min_confidence", &value).ok_or_else(|| {
+        format!(
+            "couldn't change {}; put this in it: \"min_confidence\": {value},",
+            path.display()
+        )
+    })?;
     Config::parse(&text)?;
     sys::write(path, &text)?;
-    Ok(missing)
+    println!("Applied to {}.", path.display());
+    Ok(())
 }
 
-/// Replays `recordings` with each of `tries`, on a few threads: each loads a
-/// model of its own, about 120 MB.
+/// Replays `recordings` with each of `tries`, all at once: each loads a model of
+/// its own, about 120 MB.
 fn try_all(
     config: &Config,
     recordings: &[Recording],
     voices: &Voices,
-    tries: &[Settings],
-) -> Result<Vec<(Settings, Mistakes)>, String> {
-    let threads = std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, 8));
-    let next = AtomicUsize::new(0);
-    let work = || {
-        let model = Model::load()?;
-        let mut done = vec![];
-        while let Some(&settings) = tries.get(next.fetch_add(1, Ordering::Relaxed)) {
-            let config = settings.applied(config);
-            let (mut ears, _) = Ears::with_model(&model, Respond::nothing(&config))?;
-            ears.obey_only(voices.clone())?;
-            done.push((settings, replay::replay(ears, recordings, |_, _, _| ())));
-        }
-        Ok::<_, String>(done)
+    tries: &[f64],
+) -> Result<Vec<(f64, Mistakes)>, String> {
+    let replay = |min_confidence| {
+        let config = with(config, min_confidence);
+        let (mut ears, _) = Ears::new(Respond::nothing(&config))?;
+        ears.obey_only(voices.clone())?;
+        let mistakes = replay::replay(ears, recordings, |_, _, _| ());
+        Ok((min_confidence, mistakes))
     };
-    let mut results = std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
-        let mut results = vec![];
-        for worker in workers {
-            results.extend(worker.join().map_err(|_| "a replay crashed")??);
-        }
-        Ok::<_, String>(results)
-    })?;
-    results.sort_by_key(|(settings, _)| tries.iter().position(|tried| tried == settings));
-    Ok(results)
+    std::thread::scope(|scope| {
+        let replays: Vec<_> = (tries.iter())
+            .map(|&tried| scope.spawn(move || replay(tried)))
+            .collect();
+        (replays.into_iter())
+            .map(|replay| replay.join().map_err(|_| "a replay crashed")?)
+            .collect()
+    })
 }
 
 /// What `config` gets wrong more than once: no setting helps, another phrase
@@ -331,11 +247,7 @@ fn record(config: &Config) -> Result<(PathBuf, Source), String> {
         source,
         stream,
         mut frames,
-    } = audio::microphone(
-        config.listen.microphone.as_deref(),
-        || false,
-        config.listen.buffer,
-    )?;
+    } = audio::microphone(|| false)?;
     let source =
         source.ok_or("PipeWire doesn't say which microphone it is: check it is plugged in")?;
     println!("Listening on {}.", source.description);
@@ -433,12 +345,6 @@ fn listen(
 mod tests {
     use super::*;
 
-    const CURRENT: Settings = Settings {
-        min_confidence: 0.6,
-        gain: 2.0,
-        while_speaking_confidence: 0.9,
-    };
-
     fn missed(missed: usize) -> Mistakes {
         Mistakes {
             missed,
@@ -447,32 +353,19 @@ mod tests {
     }
 
     #[test]
-    fn the_grid_starts_with_the_current_settings_once() {
-        let grid = grid(CURRENT);
-        assert_eq!(grid[0], CURRENT);
-        assert_eq!(grid.iter().filter(|&&s| s == CURRENT).count(), 1);
+    fn the_current_one_is_tried_first_and_once() {
+        assert_eq!(to_try(0.6), [0.6, 0.5, 0.7, 0.8, 0.9]);
+        assert_eq!(to_try(0.65), [0.65, 0.5, 0.6, 0.7, 0.8, 0.9]);
     }
 
     #[test]
     fn the_best_makes_fewer_mistakes_or_changes_least() {
-        let near = Settings {
-            min_confidence: 0.7,
-            ..CURRENT
+        let best = |now, far, near| {
+            let tried = [(0.6, missed(now)), (0.9, missed(far)), (0.7, missed(near))];
+            best(&tried).0
         };
-        let far = Settings {
-            gain: 1.0,
-            ..CURRENT
-        };
-        let best = |now, far_, near_| {
-            best(&[
-                (CURRENT, missed(now)),
-                (far, missed(far_)),
-                (near, missed(near_)),
-            ])
-            .0
-        };
-        assert_eq!(best(1, 1, 1), CURRENT);
-        assert_eq!(best(2, 1, 1), near);
-        assert_eq!(best(2, 0, 1), far);
+        assert_eq!(best(1, 1, 1), 0.6);
+        assert_eq!(best(2, 1, 1), 0.7);
+        assert_eq!(best(2, 0, 1), 0.9);
     }
 }

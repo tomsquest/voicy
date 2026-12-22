@@ -10,60 +10,21 @@
 // `voicy restart`. A mistake stops voicy from listening: a notification says
 // where it is.
 //
-// voicy's log (`voicy logs`) says what became of each speech, and names the
-// setting that had it ignored, e.g.
-//   unsure      kit terminal: under min_confidence (0.6) | confidence=0.52 ...
-// so that you can tune it and see the difference.
+// voicy's log (`voicy logs`) says what became of each speech, and why.
 {
   "$schema": "./schema.json",
 
-  // Vosk's confidence in each word, from 0 to 1. Under it, voicy only asks
+  // How sure voicy must be of each word, from 0 to 1. Under it, it only asks
   // "Switch to ...?". Higher: fewer commands by mistake, more commands missed.
+  // `voicy learn` finds yours.
   "min_confidence": 0.6,
 
-  // How voicy hears a command. Durations are in milliseconds.
-  "listen": {
-    // Empty: the one of the desktop's sound settings. Or a source name, from
-    // `pactl list short sources`. Not a Bluetooth headset's: it would lower its
-    // sound quality.
-    "microphone": "",
-    // The audio comes in blocks this long. Smaller reacts sooner, for more CPU.
-    "buffer_ms": 16,
-    // How many times louder the sound is made before it is decoded.
-    "gain": 2.0,
-    // Obey only your voice, once `voicy learn` has learnt it. false: any voice.
-    "only_my_voice": true,
-    // Obey as soon as the command is heard, often before its last word ends.
-    "while_speaking": true,
-    // The confidence that takes, when it is more than min_confidence.
-    "while_speaking_confidence": 0.9,
-    // Otherwise, obey after this short silence, if the command is sure.
-    "early_silence_ms": 48,
-    // The silence that ends what you say.
-    "end_silence_ms": 300,
-    // Shorter speech is a noise, longer is conversation: not decoded.
-    "min_speech_ms": 200,
-    "max_speech_ms": 2000,
-    // The silence needed before a command, except right after another.
-    "min_gap_ms": 500
-  },
+  // Show what a command does, e.g. "Switch to Firefox". Errors always show.
+  "notifications": true,
 
-  // What voicy shows on a command, e.g. "Switch to Firefox". Errors always
-  // show, as desktop notifications.
-  "notification": {
-    "enabled": true,
-    // "kde": Plasma's on-screen display, as for the volume. "freedesktop": a
-    // desktop notification, in a corner.
-    "type": "kde",
-    // How long it stays, in milliseconds. At most 1800 for "kde".
-    "duration_ms": 1000
-  },
-
-  "debug": {
-    // Where to record what voicy decodes: your speech, kept until you delete it.
-    // Empty: off. See https://github.com/tomsquest/voicy/blob/main/docs/debug.md
-    "record_dir": ""
-  },
+  // Where to record what voicy decodes: your speech, kept until you delete it.
+  // Empty: off. See https://github.com/tomsquest/voicy/blob/main/docs/debug.md
+  "record_dir": "",
 
   // The commands:
   // - trigger: the phrases you say, in words of the French model's vocabulary.
@@ -73,17 +34,13 @@
   //   {"open": "https://github.com"}         a web page
   //   {"run": "murmure --transcription"}     a shell command
   //   {"keys": "ctrl+enter"}                 keys, in the window in front
-  //   {"wait_ms": 500}                       a pause before the next
-  // - min_confidence, listen.while_speaking, and notification (enabled, text,
-  //   type, duration_ms): optional, for this command only.
+  // - min_confidence: optional, for this command only.
   //
   // For example:
   //   {
   //     "trigger": ["kit close the window"],
-  //     // Harmful by mistake: voicy must be sure, and hear the whole phrase.
+  //     // Harmful by mistake: voicy must be surer.
   //     "min_confidence": 0.95,
-  //     "listen": { "while_speaking": false },
-  //     "notification": { "text": "Close the window" },
   //     "actions": [{ "keys": "alt+f4" }]
   //   }
   "commands": [

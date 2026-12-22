@@ -83,15 +83,14 @@ It obeyed by mistake, or missed a command? See [Debug](docs/debug.md).
     "actions": [{ "switch": "com.anthropic.Claude" }, { "run": "murmure --transcription" }]
   },
 
-  // Press keys. Harmful by mistake: be sure, and hear the whole phrase
-  {
-    "trigger": ["kit close"],
-    "min_confidence": 0.95,
-    "listen": { "while_speaking": false },
-    "actions": [{ "keys": "alt+f4" }]
-  }
+  // Press keys. Harmful by mistake: voicy must be surer
+  { "trigger": ["kit close"], "min_confidence": 0.95, "actions": [{ "keys": "alt+f4" }] }
 ]
 ```
+
+Three settings besides: `min_confidence`, how sure voicy must be, `notifications`
+and `record_dir`. To choose the microphone, use the desktop's sound settings, while
+voicy listens. Not a Bluetooth headset's: music would sound like a phone call.
 
 Your editor completes and explains every option, thanks to the `schema.json` next to it.
 
@@ -118,10 +117,11 @@ voicy start
 Say each phrase three times, then talk for a minute. Voicy then:
 
 - ignores most other voices: videos, colleagues, kids;
-- suggests the settings that make the fewest mistakes with your microphone.
+- suggests the `min_confidence` that makes the fewest mistakes with your microphone.
 
 Once per microphone. It's a filter, not a lock.
-To forget your voice, delete `~/.local/share/voicy/voices.json`.
+To obey any voice again, delete `~/.local/share/voicy/voices.json`, then
+`voicy restart`.
 
 ## CLI
 
@@ -138,7 +138,7 @@ voicy logs            what it heard, and why it obeyed or not
 voicy config edit     or show, check, path
 voicy command list    what you can say
 voicy command add     add a command
-voicy learn           learn your voice, tune the settings
+voicy learn           learn your voice, tune min_confidence
 ```
 
 `voicy help` has the rest.

@@ -2,7 +2,7 @@
 //! did something or not, and to diagnose commands missed or fired by mistake.
 //!
 //! What became of the speech comes first; then the command it said, if
-//! any, and why, naming the setting. The measures, `name=value`, follow the
+//! any, and why, naming the limit. The measures, `name=value`, follow the
 //! line's last ` | `: an action may have others.
 
 use std::collections::BTreeMap;
@@ -10,9 +10,9 @@ use std::fmt::Display;
 use std::os::unix::fs::MetadataExt as _;
 use std::time::{Duration, Instant};
 
-use crate::config::{self, Command, Config};
+use crate::config::{self, Command};
 use crate::filter::Rejection;
-use crate::segmenter::{FRAME, Segment};
+use crate::segmenter::{FRAME, MIN_SPEECH, Segment};
 use crate::voice::{self, Voice};
 use crate::vosk::{Decision, OTHER_WORD};
 use crate::{record, sys};
@@ -191,8 +191,8 @@ fn words_heard(decision: &Decision) -> String {
     }
 }
 
-/// The loudest frame's, before the gain, in dB: 0 is the loudest a microphone
-/// gives. Tells speech near the microphone from speech far away.
+/// The loudest frame's, in dB, before it is made louder: 0 is the loudest a
+/// microphone gives. Tells speech near the microphone from speech far away.
 fn loudness(samples: &[i16]) -> f64 {
     #[expect(clippy::cast_precision_loss, reason = "256 is exact in f64")]
     const LENGTH: f64 = FRAME as f64;
@@ -233,10 +233,10 @@ impl Display for Noises {
 }
 
 /// The line of noises with no speech after them, if there are any.
-pub fn only_noises(noises: Noises, listen: &config::Listen) -> Option<String> {
+pub fn only_noises(noises: Noises) -> Option<String> {
     let text = format!(
-        "under min_speech_ms ({}) | {}",
-        listen.min_speech.as_millis(),
+        "under {} ms | {}",
+        MIN_SPEECH.as_millis(),
         noises.measures()
     );
     (noises.count > 0).then(|| labelled(Rejection::Short.label(), text))
@@ -322,27 +322,6 @@ pub fn timed<T>(step: impl FnOnce() -> T) -> (T, Duration) {
     (result, started.elapsed())
 }
 
-/// The settings that decide what is obeyed.
-pub fn settings(config: &Config) -> String {
-    let listen = &config.listen;
-    let while_speaking = if config.any_while_speaking() {
-        listen.while_speaking_confidence.to_string()
-    } else {
-        "off".into()
-    };
-    format!(
-        "min_confidence={} gain={} while_speaking_confidence={while_speaking} early_silence_ms={} \
-         end_silence_ms={} min_speech_ms={} max_speech_ms={} min_gap_ms={}",
-        config.min_confidence,
-        listen.gain,
-        listen.early_silence.as_millis(),
-        listen.end_silence.as_millis(),
-        listen.min_speech.as_millis(),
-        listen.max_speech.as_millis(),
-        listen.min_gap.as_millis()
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -385,11 +364,7 @@ mod tests {
         let command = &mut config.commands[0];
         command.trigger = vec!["go chat".into(), "go tchat".into()];
         let command = &*command;
-        let close = Rejection::Close {
-            gap: 420 * MS,
-            min: 500 * MS,
-        };
-        let long = Rejection::Long { max: 2000 * MS };
+        let close = Rejection::Close { gap: 420 * MS };
         let sure = Some(("go chat", Some(0.95)));
         for (outcome, heard, voice, expected) in [
             (
@@ -440,14 +415,14 @@ mod tests {
                 Outcome::Dropped(command, close),
                 sure,
                 Voice::Unknown,
-                "dropped     go chat: too close, 420 ms after other speech, under \
-                 min_gap_ms (500) | confidence=0.95 voice=unknown",
+                "dropped     go chat: too close, 420 ms after other speech, under 500 ms | \
+                 confidence=0.95 voice=unknown",
             ),
             (
-                Outcome::Rejected(long),
+                Outcome::Rejected(Rejection::Long),
                 None,
                 Voice::Unchecked,
-                "too long    over max_speech_ms (2000) |",
+                "too long    over 2000 ms |",
             ),
         ] {
             assert_eq!(

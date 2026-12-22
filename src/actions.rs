@@ -104,17 +104,17 @@ impl Tools {
     /// Does one action; waits for its end, unless it is the last.
     fn one(&self, action: &Action, last: bool) -> Result<(), String> {
         match action {
-            Action::Switch { app, class } => {
-                self.switcher.switch(app, class.as_deref())?;
+            Action::Switch(app) => {
+                self.switcher.switch(app)?;
                 if last {
                     return Ok(());
                 }
-                self.switcher.wait_for_front(app, class.as_deref())
+                self.switcher.wait_for_front(app)
             }
             Action::Open(url) => {
                 self.opener.open(url, &self.switcher, &self.alerts)?;
                 match &self.opener.browser {
-                    Some(browser) if !last => self.switcher.wait_for_front(browser, None),
+                    Some(browser) if !last => self.switcher.wait_for_front(browser),
                     _ => Ok(()),
                 }
             }
@@ -126,10 +126,6 @@ impl Tools {
             Action::Keys(chord) => {
                 let keyboard = self.keyboard.as_ref().ok_or("no virtual keyboard")?;
                 keyboard.press(chord)
-            }
-            Action::Wait(time) => {
-                std::thread::sleep(*time);
-                Ok(())
             }
         }
     }

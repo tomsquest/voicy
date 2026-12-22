@@ -113,28 +113,28 @@ impl Switcher {
     }
 
     /// Raises the app's window, or cycles its windows, or launches it. Its
-    /// windows are those of the desktop id, or of `class`, by default the
-    /// desktop file's `StartupWMClass`.
-    pub fn switch(&self, desktop_id: &str, class: Option<&str>) -> Result<(), String> {
-        self.run(desktop_id, class, true)
+    /// windows are those of the desktop id, or of the desktop file's
+    /// `StartupWMClass`.
+    pub fn switch(&self, desktop_id: &str) -> Result<(), String> {
+        self.run(desktop_id, true)
     }
 
     /// Raises the app's most recent window, if it has one; nothing else.
     pub fn raise(&self, desktop_id: &str) -> Result<(), String> {
-        self.run(desktop_id, None, false)
+        self.run(desktop_id, false)
     }
 
     /// `switching`: cycle the app's windows, or launch it; else only raise.
-    fn run(&self, desktop_id: &str, class: Option<&str>, switching: bool) -> Result<(), String> {
-        let class = wm_class(desktop_id, class);
+    fn run(&self, desktop_id: &str, switching: bool) -> Result<(), String> {
+        let class = wm_class(desktop_id);
         let script = script(desktop_id, &class, self.kwin.me()?, switching);
         self.kwin.run(&script)
     }
 
     /// Waits for a window of the app to be in front; an error if none comes:
     /// keys would go to another app.
-    pub fn wait_for_front(&self, desktop_id: &str, class: Option<&str>) -> Result<(), String> {
-        let class = wm_class(desktop_id, class);
+    pub fn wait_for_front(&self, desktop_id: &str) -> Result<(), String> {
+        let class = wm_class(desktop_id);
         let asked = Instant::now();
         while !self.in_front(desktop_id, &class)? {
             if asked.elapsed() > TO_FRONT {
@@ -153,11 +153,10 @@ impl Switcher {
     }
 }
 
-/// The app's window class: `class`, else the desktop file's, else its id.
-fn wm_class(desktop_id: &str, class: Option<&str>) -> String {
-    class
-        .map(String::from)
-        .or_else(|| entry_key(&desktop_entry(desktop_id)?, "StartupWMClass"))
+/// The app's window class: the desktop file's, else its id.
+fn wm_class(desktop_id: &str) -> String {
+    desktop_entry(desktop_id)
+        .and_then(|entry| entry_key(&entry, "StartupWMClass"))
         .unwrap_or_else(|| desktop_id.into())
 }
 

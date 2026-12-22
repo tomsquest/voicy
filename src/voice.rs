@@ -5,7 +5,6 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::audio::Source;
-use crate::config::Config;
 use crate::sys;
 use crate::vosk::{Decision, Vosk};
 
@@ -60,15 +59,6 @@ impl Voices {
             }),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(sys::at(&path)(e)),
-        }
-    }
-
-    /// Those `config` has voicy obey; none for any voice.
-    pub fn to_obey(config: &Config) -> Result<Self, String> {
-        if config.listen.only_my_voice {
-            Self::load()
-        } else {
-            Ok(Self::default())
         }
     }
 
@@ -180,13 +170,6 @@ mod tests {
             let voices: Voices = serde_json::from_str(json).unwrap();
             assert_eq!(voices.len(), 1);
         }
-    }
-
-    #[test]
-    fn any_voice_is_obeyed_if_the_config_says_so() {
-        let mut config = crate::replay::recordings_config();
-        config.listen.only_my_voice = false;
-        assert!(Voices::to_obey(&config).unwrap().is_empty());
     }
 
     #[test]
