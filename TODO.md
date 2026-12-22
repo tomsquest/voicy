@@ -4,6 +4,7 @@ Open ideas, not a plan: the most important first. Delete an item once done or dr
 
 1. Streamline config: do we need really all the options?
 2. Complete profiling again to squeeze some more perfs
+3. Remove or keep the TODO.md file? If keep, add a link to it in the README.md
 
 ## Maybe one day
 
