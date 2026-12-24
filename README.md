@@ -202,7 +202,6 @@ Needs [rustup](https://rustup.rs), [just](https://github.com/casey/just),
 ```bash
 lefthook install         # once: checks before each commit
 just check               # format, lint, test: what CI runs
-just record              # add your voice to the end-to-end test
 just profile             # what each step takes: time, CPU, RAM
 voicy stop               # only one voicy at a time
 cargo run --release -- run

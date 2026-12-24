@@ -64,6 +64,7 @@ command nobody said, `none`, `unsure` or `other-voice` to
 `voicy learn` leaves its own recordings in `/tmp/voicy-learn-<time>`: move them
 to keep them.
 
-To make a regression test of a mistake, copy its recording, renamed as above, into
-`tests/e2e/recordings/`. The phrase it holds must be in `tests/e2e/config.jsonc`;
-and a command still missed counts in the `MISSED` of `tests/e2e.rs`.
+To make a regression test of a mistake, add its phrase to `tests/e2e/config.jsonc`, or
+to `tests/e2e/talk.txt` if it is no command, then run `tests/voice.py` (it needs `uv`):
+a synthetic voice says all the sounds of the tests. Never commit a recording of someone:
+a voice tells who speaks.

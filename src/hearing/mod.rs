@@ -236,6 +236,14 @@ mod tests {
         &recording[recording.iter().position(loud).unwrap() - 4..]
     }
 
+    /// A recording until its speech ends: no speech can follow it more closely, and
+    /// be another.
+    fn until_its_end(recording: &[Frame]) -> &[Frame] {
+        let mut segmenter = Segmenter::default();
+        let ended = |frame| matches!(segmenter.push(frame), Some((Moment::End, _)));
+        &recording[..=recording.iter().position(ended).unwrap()]
+    }
+
     #[test]
     fn recordings_ask_for_the_right_commands() {
         let config = recordings_config();
@@ -268,7 +276,7 @@ mod tests {
             let heard = hear_all(&mut ears, &recording("go-terminal"));
             heard[0].decision.confidence.unwrap()
         };
-        let same = |a: f64, b: f64| (a - b).abs() < 0.01;
+        let same = |a: f64, b: f64| (a - b).abs() < 0.001;
         let first = confidence_after(&[]);
         assert!(same(confidence_after(&["quoi", "zizi", "quoi"]), first));
         assert!(!same(confidence_after(&["go-claude", "go-code"]), first));
@@ -302,8 +310,7 @@ mod tests {
                 config.commands.push(longer);
             }
             let (first, second) = (recording("go-terminal"), recording("go-claude"));
-            let first_end = first.iter().rposition(loud).unwrap();
-            let frames = first[..first_end + 2].iter().chain(from_speech(&second));
+            let frames = until_its_end(&first).iter().chain(from_speech(&second));
             let expected = ["go terminal", "go claude"]
                 .map(|phrase| Outcome::Obeyed(command(&config, phrase)));
             assert_eq!(outcomes(&mut ears(&config), frames), expected);
@@ -314,9 +321,7 @@ mod tests {
     fn a_command_may_follow_talk_closely() {
         let config = recordings_config();
         let (talk, said) = (recording("quoi"), recording("go-claude"));
-        let end = talk.iter().rposition(loud).unwrap();
-        // The VAD measures about 400 ms: a little more than what ends a segment.
-        let frames = talk[..end + 12].iter().chain(from_speech(&said));
+        let frames = until_its_end(&talk).iter().chain(from_speech(&said));
         let claude = Outcome::Obeyed(command(&config, "go claude"));
         assert_eq!(
             outcomes(&mut ears(&config), frames),
@@ -339,16 +344,17 @@ mod tests {
             long.extend(loud_part(&talk));
         }
         long.extend(vec![[0; FRAME]; 40]);
-        let talk_end = talk.iter().rposition(loud).unwrap();
-        let close = [&talk[..talk_end + 12], &long[..]].concat();
+        let close = [until_its_end(&talk), &long].concat();
         let voices = Voices::of(&[speeches(&recording("go-code")).concat()]);
         for voices in [Voices::default(), voices] {
             let mut ears = ears(&config);
             ears.obey_only(voices);
-            for frames in [&long, &close] {
-                let heard = outcomes(&mut ears, frames);
-                let claude = Outcome::Dropped(command(&config, "go claude"));
-                assert_eq!(heard.last(), Some(&claude), "{heard:?}");
+            let claude = Outcome::Dropped(command(&config, "go claude"));
+            for (frames, expected) in [
+                (&long, &[claude][..]),
+                (&close, &[Outcome::NoMatch, claude]),
+            ] {
+                assert_eq!(outcomes(&mut ears, frames), expected);
                 ears.forget();
             }
         }
@@ -383,7 +389,7 @@ mod tests {
         let config = recordings_config();
         let mut ears = ears(&config);
         let command = recording("go-claude");
-        let start = &from_speech(&command)[..10];
+        let start = &from_speech(&command)[..7];
         assert_eq!(
             outcomes(&mut ears, start.iter().chain(&vec![[0; FRAME]; 40])),
             []

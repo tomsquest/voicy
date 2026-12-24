@@ -1,8 +1,3 @@
-À lire à voix haute pendant la minute de parole, comme on parle à un collègue.
-
-D'abord une ligne à la fois, avec une seconde de silence entre deux. Ces
-phrases ressemblent à des commandes : voicy ne doit obéir à aucune.
-
 Bon, on fait comme ça.
 Il quitte Claude à midi.
 Du coup, j'ai lancé le terminal.
@@ -15,8 +10,6 @@ Beaucoup de clous dans cette planche.
 Quitte à fermer la fenêtre.
 Mon copilote dort encore.
 Gros code, gros problème.
-
-Puis d'une traite, sans s'arrêter, jusqu'à la fin de la minute :
 
 Ce matin j'ai ouvert Firefox pour lire la météo, puis le terminal pour lancer
 les tests, et comme le code ne compilait pas, j'ai demandé à Claude de regarder

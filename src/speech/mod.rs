@@ -518,7 +518,7 @@ mod tests {
         let (mut recognizer, _) = recognizer(&["kit firefox"]);
         let decision = recognizer.decide(&go_terminal());
         assert_eq!(decision.command, None);
-        assert!(decision.heard.contains("taminal"), "{}", decision.heard);
+        assert!(decision.heard.contains("tèrminal"), "{}", decision.heard);
     }
 
     #[test]

@@ -1,5 +1,5 @@
-// The commands said in the recordings: the user's, with several first words, and
-// the hard cases. The other settings are the default config's. Only `switch` and
+// The commands said in the recordings: with several first words, and the hard
+// cases. The other settings are the default config's. Only `switch` and
 // `open`: the test fakes no other action.
 {
   "min_confidence": 0.6,

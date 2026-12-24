@@ -49,6 +49,21 @@ struct Learnt {
     print: Vec<f32>,
 }
 
+impl Learnt {
+    /// The voice of all these prints. None without any.
+    fn of(microphone: &str, prints: &[Vec<f32>]) -> Option<Self> {
+        let (first, others) = prints.split_first()?;
+        let mut sum = first.clone();
+        for print in others {
+            add(&mut sum, 1.0, print);
+        }
+        Some(Self {
+            microphone: microphone.into(),
+            print: unit(&sum),
+        })
+    }
+}
+
 /// The voices obeyed: any one, by default.
 #[derive(Clone, Default)]
 pub struct Voices {
@@ -145,18 +160,10 @@ impl Voices {
         speeches: &[Vec<i16>],
     ) -> Result<Vec<f32>, String> {
         let prints: Vec<_> = speeches.iter().filter_map(|s| self.print(s)).collect();
-        let sum = (prints.iter().cloned())
-            .reduce(|mut sum, print| {
-                add(&mut sum, 1.0, &print);
-                sum
-            })
-            .ok_or("no voice heard")?;
+        let learnt = Learnt::of(&microphone.name, &prints).ok_or("no voice heard")?;
         self.learnt
             .retain(|learnt| learnt.microphone != microphone.name);
-        self.learnt.push(Learnt {
-            microphone: microphone.name.clone(),
-            print: unit(&sum),
-        });
+        self.learnt.push(learnt);
         let text = serde_json::to_string(&self.learnt).map_err(|e| e.to_string())?;
         files::write(&Self::file(), &text)?;
         let _ = std::fs::remove_file(Self::older_file());
@@ -228,7 +235,11 @@ fn unit(v: &[f32]) -> Vec<f32> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
+    use crate::hearing::segments::speeches;
+    use crate::sound::recordings;
 
     #[test]
     fn only_a_voice_near_enough_is_obeyed() {
@@ -249,6 +260,26 @@ mod tests {
             let learnt: Vec<Learnt> = serde_json::from_str(json).unwrap();
             assert_eq!(learnt.len(), 1);
         }
+    }
+
+    /// Not a test: learns the voice that the end-to-end tests obey, into their folder.
+    #[test]
+    #[ignore = "for tests/voice.py"]
+    fn learns_the_voice_of_the_tests() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut paths: Vec<_> = (std::fs::read_dir(root.join("target/voice/to_learn")).unwrap())
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        paths.sort();
+        let speeches: Vec<_> = (paths.iter())
+            .map(|path| recordings::read(path).unwrap())
+            .flat_map(|samples| speeches(&recordings::between_silences(&samples)))
+            .collect();
+        let voices = Voices::telling(vec![]).unwrap();
+        let prints: Vec<_> = speeches.iter().filter_map(|s| voices.print(s)).collect();
+        let learnt = [Learnt::of("microphone", &prints).unwrap()];
+        let text = serde_json::to_string(&learnt).unwrap();
+        std::fs::write(root.join("tests/e2e/voiceprints.json"), text + "\n").unwrap();
     }
 
     fn microphone(name: &str) -> Source {

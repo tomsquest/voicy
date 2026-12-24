@@ -568,10 +568,9 @@ mod tests {
         let samples = fixtures::samples("go-terminal");
         let print = network.print(&samples).unwrap();
         assert_eq!(print.len(), PRINT);
-        for (value, theirs) in print
-            .iter()
-            .zip([0.669_71, 1.192_67, -0.027_41, 4.373_59, 5.810_53, 5.232_71])
-        {
+        for (value, theirs) in print.iter().zip([
+            4.312_46, -2.620_35, 0.746_93, -0.527_07, -0.379_01, -1.081_83,
+        ]) {
             assert!((value - theirs).abs() < 1e-3, "{value}, not {theirs}");
         }
         assert!(network.print(&samples[..3000]).is_none(), "too short");

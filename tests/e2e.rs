@@ -1,5 +1,6 @@
-//! From the user's voice to the desktop: the real `voicy run`, with their
-//! config and the voice it learnt, hears their recordings as its microphone.
+//! From a user's voice to the desktop: the real `voicy run`, with a config and
+//! the voice it learnt, hears recordings as its microphone. The voice is a
+//! synthetic one, which `tests/voice.py` has say them.
 //! Only the edges are fake: `pw-record`, and `KWin` and Plasma, on a D-Bus of
 //! the test's own, which tell what voicy asked them for.
 //!
@@ -43,16 +44,6 @@ enum Pace {
     Live,
 }
 
-/// Of the 36 commands said, some softly or fast, how many voicy misses, and
-/// takes for another: "go code" for "go claude". No more is allowed; if fewer,
-/// lower them. Nothing else may have it act. Two of the missed are the user's
-/// voice, taken for another's.
-const MISSED: usize = 3;
-const TAKEN_FOR_ANOTHER: usize = 1;
-/// But the talk, once each: its "Gros code" and "Quitte à fermer la fenêtre"
-/// sound just like these.
-const SOUND_ALIKE: [&str; 2] = ["go-code", "kit-ferme-la-fenêtre"];
-
 #[test]
 fn the_desktop_does_what_the_user_says_and_nothing_else() {
     let setup = Setup::new();
@@ -71,7 +62,7 @@ fn the_desktop_does_what_the_user_says_and_nothing_else() {
         let shortest = shares.iter_mut().min_by_key(|share| length(share));
         shortest.unwrap().push(recording);
     }
-    let mistakes: Vec<Mistake> = thread::scope(|scope| {
+    let mistakes: Vec<String> = thread::scope(|scope| {
         let plays: Vec<_> = (shares.iter().enumerate())
             .map(|(i, share)| {
                 let setup = &setup;
@@ -81,7 +72,7 @@ fn the_desktop_does_what_the_user_says_and_nothing_else() {
                         .filter_map(|recording| {
                             let log = voicy.hear(&recording.samples, Pace::Fast);
                             let did = voicy.did(&recording.expected, &log);
-                            Mistake::new(setup, recording, did, &log)
+                            recording.mistake(did, &log)
                         })
                         .collect();
                     voicy.stop();
@@ -93,27 +84,7 @@ fn the_desktop_does_what_the_user_says_and_nothing_else() {
             .flat_map(|play| play.join().unwrap())
             .collect()
     });
-    let count = |kind| {
-        mistakes
-            .iter()
-            .filter(|mistake| mistake.kind == kind)
-            .count()
-    };
-    let (missed, another, unasked) = (
-        count(Kind::Missed),
-        count(Kind::Another),
-        count(Kind::Unasked),
-    );
-    let what: Vec<_> = mistakes.iter().map(|mistake| &mistake.what[..]).collect();
-    let what = format!(
-        "{missed} missed, {another} taken for another, {unasked} unasked:\n{}",
-        what.join("\n")
-    );
-    println!("{what}");
-    assert!(
-        missed <= MISSED && another <= TAKEN_FOR_ANOTHER && unasked == 0,
-        "{what}"
-    );
+    assert!(mistakes.is_empty(), "{}", mistakes.join("\n"));
 }
 
 #[test]
@@ -168,46 +139,6 @@ fn the_voice_learnt_on_the_microphone_in_use_counts() {
     voicy.stop();
 }
 
-#[derive(PartialEq)]
-enum Kind {
-    Missed,
-    /// Another command than the one said, and only it.
-    Another,
-    /// Something, but no command was said, or not by the user.
-    Unasked,
-}
-
-struct Mistake {
-    kind: Kind,
-    what: String,
-}
-
-impl Mistake {
-    fn new(
-        setup: &Setup,
-        recording: &Recording,
-        mut did: Vec<String>,
-        log: &[String],
-    ) -> Option<Self> {
-        let expected = &recording.expected;
-        for known in &recording.tolerated {
-            if let Some(i) = did.iter().position(|what| what == known) {
-                did.remove(i);
-            }
-        }
-        let kind = match (&did[..], &expected[..]) {
-            _ if did == *expected => return None,
-            ([], _) => Kind::Missed,
-            (_, []) => Kind::Unasked,
-            _ if setup.commands().iter().any(|c| actions(c) == did) => Kind::Another,
-            _ => Kind::Unasked,
-        };
-        let log = log.join("\n    ");
-        let what = format!("{}: {did:?}, not {expected:?}\n    {log}", recording.name);
-        Some(Self { kind, what })
-    }
-}
-
 /// Not a test: prints what each step takes, at the speed of speech, with and
 /// without the check of the voice.
 #[test]
@@ -218,9 +149,9 @@ fn profile() {
     let (commands, talks): (Vec<_>, Vec<_>) = recordings
         .iter()
         .partition(|recording| !recording.expected.is_empty());
-    let talk = talks.iter().max_by_key(|talk| talk.samples.len()).unwrap();
-    // A sample of each: about 60 s in all. Sessions have 12 phrases: a step of 5
-    // takes different ones.
+    let talk = talks[0];
+    // A sample of each: about 60 s in all. Each way of saying them has 12 phrases: a
+    // step of 5 takes different ones.
     let sounds: Vec<&[i16]> = (commands.iter().step_by(5))
         .map(|command| &command.samples[..])
         .chain([&talk.samples[..20 * 16_000]])
@@ -369,18 +300,18 @@ impl Setup {
             .into_iter()
             .map(|path| {
                 let name = path.file_stem().unwrap().to_str().unwrap().to_owned();
-                // As voicy names them: `<time>_said_go-claude`.
-                let expected = match name.split('_').collect::<Vec<_>>()[1..] {
-                    ["said" | "action", phrase, ..] => self.actions(phrase),
-                    _ => vec![],
+                let said = name.split_once("_said_");
+                let expected = said.map_or(vec![], |(_, phrase)| self.actions(phrase));
+                let tolerated = if said.is_some() {
+                    vec![]
+                } else {
+                    // The talk: its "Gros code" and "Quitte à fermer la fenêtre" sound
+                    // just like these.
+                    let alike = ["go-code", "kit-ferme-la-fenêtre"];
+                    alike.map(|phrase| self.actions(phrase)).concat()
                 };
                 let samples = hound::WavReader::open(&path).unwrap().into_samples();
                 let samples = samples.map(Result::unwrap).collect();
-                let tolerated = if name.ends_with("_talk") {
-                    (SOUND_ALIKE.iter().flat_map(|phrase| self.actions(phrase))).collect()
-                } else {
-                    vec![]
-                };
                 Recording {
                     name,
                     expected,
@@ -437,6 +368,17 @@ struct Recording {
 }
 
 impl Recording {
+    /// What voicy did, and its log, unless it is what it must do.
+    fn mistake(&self, mut did: Vec<String>, log: &[String]) -> Option<String> {
+        for known in &self.tolerated {
+            if let Some(i) = did.iter().position(|what| what == known) {
+                did.remove(i);
+            }
+        }
+        let (name, expected, log) = (&self.name, &self.expected, log.join("\n    "));
+        (did != *expected).then(|| format!("{name}: {did:?}, not {expected:?}\n    {log}"))
+    }
+
     /// The command as another voice would say it, a fourth higher and faster:
     /// not to obey.
     fn by_another(&self) -> Option<Self> {
