@@ -1,10 +1,59 @@
-# Speech models for voicy: the bench
+# Models for voicy: the bench
 
-December 2026. Which local speech engine hears voicy's commands best? We
-compared ten candidates on real recordings, after a survey of the French
-models of the day. Short answer: Vosk's small French model, restricted to the
-config's phrases, beats every general-purpose model. The settings and the
-names of the commands matter more than the model.
+December 2026. What voicy hears with, how well, and what we tried before. All of it runs
+locally, on the CPU.
+
+## What voicy runs
+
+| | What was said? | Who said it? |
+|---|---|---|
+| Model | the acoustic network of Vosk's small French model (41 MB, Apache 2.0) | [ReDimNet2](https://github.com/PalabraAI/redimnet2) B0 (6 MB, MIT) |
+| Run by | voicy, in Rust: `src/speech/` | voicy, in Rust: `src/voice/` |
+| Takes | 1 to 12 ms | 8 ms |
+
+A command is obeyed when all of this holds:
+
+1. **It sounds like the phrase**: nearly as well as the likeliest chain of French sounds does.
+   That is the confidence, and `min_confidence` its limit.
+2. **It isn't another command**: the second best is at least 2 nats behind.
+3. **It isn't a neighbouring word**: no French word one sound away fits better, by 2 nats.
+   Before the user stops speaking, one that only differs at its end must fit less well, by
+   1 nat: "kit clo" may still become "kit close".
+4. **It is the user's voice**, once learnt: a similarity of 0.43 at least, with the voice
+   learnt on this microphone.
+
+### How well
+
+voicy, whole, against the last one with libvosk (1.8). One user's 469 commands and 53 near
+words, over twelve days. Any voice obeyed, in both; `min_confidence` as used with each, 0.6
+then 0.5. The noise is the laptop's own fans, or strangers on the radio, added to the recordings.
+
+| Failed | libvosk | voicy now | |
+|---|---|---|---|
+| "kit" commands, as recorded, of 293 | 9 | 12 | may be chance |
+| "kit", fans 14 dB below the voice, of 209 | 29 | 21 | may be chance, p = 0.08 |
+| "kit", fans 9 dB below, of 209 | 59 | **43** | p = 0.003 |
+| "kit", speech without a pause 15 dB below, of 209 | 182 | **171** | p = 0.007 |
+| "go" commands, as recorded, of 176 | 18 | 19 | may be chance |
+| "go", fans 9 dB below, of 176 | 69 | 71 | may be chance |
+| Near words obeyed: "kit close", "kit cote", "kit clope", of 53 | 52 | **8** | p < 0.001 |
+| The same, fans 9 dB below, of 39 | 37 | **19** | p < 0.001 |
+
+The moment of the noise that falls on each command counts: with another draw, a version before
+missed 18 and 49 of 207 in the fans instead of 21 and 42 of 209, and libvosk 28 and 61.
+
+False triggers with "kit", any voice, in 15.9 hours of public French speech cut into
+fragments: 4 at 0.5, 1 at 0.6. libvosk makes 24 in the first 2.4 hours.
+
+### What it does badly
+
+- **Speech without a pause behind the user**: the speech never ends, so voicy takes it for a
+  conversation. It is the largest failure left.
+- **"kit clope" for "kit claude"**: 6 of 10 in the quiet. Two sounds apart, so not a neighbour.
+- **"kit close" in noise**: 11 of 25, against 2 of 33 in the quiet. Only its last consonant
+  tells it from "claude", and the fans cover it.
+- **Someone else in the room** is nearer to the user's voice than strangers are. Hardly measured.
+- **One user, one laptop, one headset**: nothing says it holds for another voice.
 
 ## The question
 
@@ -20,12 +69,134 @@ cut by a VAD into segments of 1 to 2 s. What matters, in order:
 More RAM and CPU are acceptable if they lower these errors. Latency must stay
 under about 500 ms after the end of speech. Everything runs locally, on CPU.
 
-## The test set
+## Sounds instead of words
+
+A grammar only knows the model's words: "gchat" had to be
+spelled "g tchat". voicy now runs Vosk small's acoustic network itself, and
+compares how well the sound fits each phrase's phones with how well it fits any
+other sounds, chained as French words chain them.
+
+The first version of it, before it listened for neighbouring words, on the recordings of ten
+days: 294 commands, with ordinary speech between them, and 4.8 hours without any. The media are
+[MediaSpeech](https://www.openslr.org/108)'s, as they are, then cut every 0.5 to 1.8 s.
+
+| | libvosk + grammar | Sounds |
+|---|---|---|
+| "kit" commands failed, of 32 | 0 | 1 |
+| "go" commands failed, of 189 labelled by a script | 22 | 25 |
+| "go" commands failed, of 73 labelled by libvosk | 5 | 8 |
+| False triggers in 4.8 h of ours, "kit", "go" | 10, 19 | **1, 9** |
+| False triggers in 9.8 h of French media, "kit", "go" | 6, 14 | **0, 0** |
+| False triggers in 4,800 fragments of it, "kit", "go" | 24, 48 | **0, 3** |
+| End of speech to action, median | 30 ms | **7 ms** |
+| CPU while it hears speech, of one core | 12.9 % | **2.2 %** |
+| RAM | 150 MB | **38 MB** |
+| New words | no | **yes** |
+
+The limits were chosen on these recordings. Chosen on half of the days, others did
+no better on the other half. On 33 scripted "go" commands that no choice was made on,
+libvosk misses 3, the sounds 2, and neither takes one for another. On 96 scripted "kit",
+recorded once all was chosen, libvosk fails 4 and the sounds 7: 3 of these were "gchat",
+said in ways voicy didn't know. It does now, and fails 4, but these takes prove nothing more.
+
+So in the quiet, the sounds hear commands about as well as libvosk, not better: of the 189,
+8 fail with libvosk only, and 11 with the sounds only. They fire less by mistake, sooner, for less.
+[In noise](#how-well), they hear better.
+
+What we learnt:
+
+- **Tune the ear on commands only.** The network hears better once it knows the
+  voice and the microphone (its i-vector). Tuned on any speech, it
+  drifts to the last voice heard, a video's say: 63 "go" failed of 262, not 34.
+  Commands replayed in a row hide it: put other speech between them.
+- **Don't ask for a silence first.** 12 of the 294 commands come less than 500 ms after
+  another sound, often a first try that failed: voicy dropped them. Neither column
+  does for the commands; libvosk's false triggers are with it, so fewer than without.
+- **Allow 3 s, not 2.** A noise behind the user lengthens the speech: 4 fewer "go" are
+  missed. More than 3 s saves no other.
+- **Look where voicy doesn't record.** It keeps no speech too long, nor, before, too close
+  to other: only a corpus of continuous speech could show that both are safe.
+- **Know how names are said.** "gchat" is "ʒetʃat", but also "ʒeʃat" or "ʒetʃɛt": each way
+  left out is a command missed, and none of these added a false trigger.
+- **Listen for the words nobody asked for.** "kit close" opened Claude: one sound apart.
+  voicy now also listens for the French words one sound away from the last of a one or
+  two-word command, and doesn't obey when one fits better, by 2 nats. Of 16 "kit close" said
+  on purpose, libvosk obeys 16, voicy none; of 24 "kit claude" and "kit code" said along,
+  neither misses any. It costs 1 "kit" of 120, and 8 "go" of 150, all of them labelled by
+  libvosk alone. "kit cote" still passes for "kit code" (4 of 4), and "kit clope" for "kit
+  claude" (2 of 4). With voices 15 dB below, 2 "kit close" of 16 pass; 10 dB below, 5.
+  At 4 nats, 3 pass in the quiet. A limit on each sound, or a higher `min_confidence`, does
+  less, and costs more commands.
+  Words rarer than one in a million don't count: "classed" stopped "kit claude". Without
+  them, 12 commands of 705 are saved, none is lost, and one more trap of 131 is obeyed.
+- **Wait for the last sound.** voicy answers before the user stops, and "kit clo" was enough
+  for "kit claude", right after another command. It now waits while a word that only differs
+  at its end fits as well, within 1 nat. Of 35 "kit close", each said 18 times after a command,
+  36 open Claude instead of 49, nearly all of them 3 takes heard as "claude" to their end; "kit
+  cote" no longer passes for "kit code" in the quiet. It costs 12 ms on average, and maybe 3
+  commands of 920. From 1.5 nats on, it costs more commands and stops nothing else. Counting
+  the words that differ at their start only makes "kit code" slower.
+- **Hear twice.** When unsure at the end of a speech, tune to this very speech, and
+  decode it again: of first commands, half as many are missed. In loud noise, take the steady
+  part of it away first. Doing so all the time is worse: far voices get clearer, and voicy
+  believes the user still speaks.
+
+Tried, and dropped:
+
+- **Matching by example** (DTW on the network's layers, from 3 to 5 takes of each
+  command): 84 "go" failed alone. Added to the sounds, no gain that holds.
+- **Kroko** (a streaming French Zipformer), with sherpa-onnx's keyword spotter: as
+  good on "go", worse on "kit" and on made-up words, for 150 MB more.
+- **BranchShine-CR** (102 MB) and **ZIPA** (71 MB), two recent French models: alone, they
+  miss more. As a second opinion, they refuse too many commands in noise.
+
+## Whose voice
+
+voicy used to compare voices with Vosk's x-vector. It now runs
+[ReDimNet2](https://github.com/PalabraAI/redimnet2) B0 (March 2026, MIT, 6 MB), in Rust too.
+The user's voice was learnt from `voicy learn`, two days before; the strangers are 664
+short speeches of the radio, as this microphone would hear them.
+
+| The user refused, for 1 % of strangers obeyed | In the quiet | With fans, 14 dB | 9 dB |
+|---|---|---|---|
+| Vosk's x-vector | 52 % | 90 % | 93 % |
+| CAM++ (29 MB) | 1 % | 8 % | 24 % |
+| **ReDimNet2 B0** | **1 %** | **5 %** | **6 %** |
+| ReDimNet2 B2 (16 MB) | 1 % | 9 % | 18 % |
+| ReDimNet2 B3 (19 MB) | 1 % | 6 % | 28 % |
+
+- **Give it speech only.** The silences sound alike, whoever speaks: with them, 24 % of
+  strangers pass, not 2 %. `voicy learn` leaves them out too.
+- **Try the phrase, then all the speech.** The phrase alone is too short in noise: of 880
+  commands, 25 refused. All the speech alone fails when others talk behind. One, then
+  the other: 8 refused, and 4 % of strangers obeyed, at a limit of 0.4.
+- **Compare with the voice learnt on this microphone only.** With those of the headset
+  too, twice as many strangers pass on the laptop's. Alone, at 0.43: 0.75 % of strangers,
+  and still 2 "kit" refused of 438.
+- **Hardly measured: someone else in the room.** At 0.4, voicy obeyed one of their six commands.
+
+## When to look again
+
+- A new French Vosk model, small or with a dynamic graph (`Gr.fst`,
+  `HCLr.fst`): bench it against small-fr-0.22 first. voicy reads the network itself: one built
+  otherwise takes code.
+- A general model that takes a forced language and is measured on short
+  clips, or that supports phrase lists natively.
+- A model that tells voices apart when they speak at once: for speech behind the user.
+
+## The first bench: ten engines
+
+What made us pick Vosk's small French model, earlier in December 2026, when voicy still gave
+it the config's phrases as a grammar. **History: voicy no longer decides this way**, but the choice of
+the network comes from here. Short answer: restricted to the phrases, that small model beats every
+general-purpose one.
+
+### The test set
 
 - **71 commands**: 36 from real use, labelled by ear, and 35 recorded to a
   script (each command 5 times, near, far, quiet).
-- **481 segments without a command**: conversation, a child playing a video
-  game next to the laptop's microphone, names said without the prefix
+- **481 segments without a command**: conversation, a video game played
+  next to the laptop's microphone, names said without the prefix
   ("claude", "copilote"), and 8 scripted decoys ("ferme firefox", "allez go").
 - Labelling: a segment was played to a human when any engine took it for a
   command or heard it start with "go", plus one in ten of the others at
@@ -35,7 +206,7 @@ under about 500 ms after the end of speech. Everything runs locally, on CPU.
 
 The recordings and labels stay out of the repository, in `data/` (ignored).
 
-## Results
+### Results
 
 Each engine with its best matching rule (below). RAM is the peak resident
 memory, including about 100 MB of Python for the in-process engines.
@@ -70,7 +241,7 @@ With 71 commands, an error rate has a wide margin: 5/71 is 3 to 15 % (95 %
 Wilson interval). One or two commands of difference between two engines mean
 nothing; ten do.
 
-## Conclusions
+### Conclusions
 
 - **A grammar beats a better ear.** On a one-second command, a general model
   writes real words where the user said an app's name: "Google" for "go
@@ -97,7 +268,7 @@ nothing; ten do.
 - **Whisper is out on CPU**: it always encodes a 30 s window, 7 s per
   command even for "Non.".
 
-## Choosing a command's name
+### Choosing a command's name
 
 A name was tested by putting it in the grammar in place of the command's
 own, and replaying every segment without a command; then by recording it 5
@@ -118,7 +289,7 @@ times. Results for the IntelliJ command:
 A name far from the others' sounds matters more than its length: "code" and
 "claude" differ by one sound.
 
-## Hypotheses tested and dropped
+### Hypotheses tested and dropped
 
 - **A bigger Vosk model.** fr-0.22 (1.4 GB) and LinTO's fr-0.6 have a static
   graph (`HCLG.fst`): libvosk logs "Runtime graphs are not supported by this
@@ -135,16 +306,15 @@ A name far from the others' sounds matters more than its length: "code" and
   lift the vocabulary limit ("go intellij" with any spelling). Dropped as too
   heavy: custom decoding code, 1.2 GB of RAM, and more recordings needed to
   show a gain over 5 missed commands in 71.
-- **Retraining or adapting Vosk.** The small model ships without its lexicon
-  or phonetic tree: no new word, no retraining, unless Alpha Cephei sends its
-  compile package on request. Adapting the acoustic model to one speaker
+- **Retraining Vosk.** The small model ships without its phonetic tree: no
+  retraining, unless Alpha Cephei sends its compile package on request. Adapting the acoustic model to one speaker
   could help (the only published measure, in English: command errors from
   85 % to 7 %), but takes hundreds of labelled commands and a Kaldi
   toolchain. Not needed while the error rate stays low.
 - **Picovoice Rhino**: its free tier closed on 30 June 2026, and each change
   of commands goes through its cloud.
 
-## Pitfalls
+### Pitfalls of libvosk and the others
 
 - A model folder with `HCLG.fst` silently turns the grammar off (above).
 - Vosk's grammar is a bigram language model built from the phrases, not a
@@ -164,7 +334,7 @@ A name far from the others' sounds matters more than its length: "code" and
   source after 4 December 2026 can. sherpa-onnx 2.0.4 loads the Nano export
   but outputs nothing.
 
-## How to bench again
+### How to bench engines again
 
 The harness took a few hours; rewrite it along these lines.
 
@@ -190,16 +360,7 @@ The harness took a few hours; rewrite it along these lines.
 4. **Score** per engine: missed, wrong and false, latency p50 and p95, RAM;
    sweep the matching threshold or `min_confidence`.
 
-## When to look again
-
-- A new French Vosk model, small or with a dynamic graph (`Gr.fst`,
-  `HCLr.fst`): bench it against small-fr-0.22 first, it is a one-line change.
-- A general model that takes a forced language and is measured on short
-  clips, or that supports phrase lists natively.
-- Missed commands back above a few percent in daily use: then GigaAM in
-  closed mode, or adapting the acoustic model, with more recordings.
-
-## The landscape, December 2026
+### The landscape, December 2026
 
 From the survey, before the bench; French word error rates on dictation,
 from the [Open ASR Leaderboard](https://huggingface.co/spaces/hf-audio/open_asr_leaderboard)

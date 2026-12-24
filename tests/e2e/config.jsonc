@@ -12,12 +12,12 @@
     { "trigger": ["kit firefox", "jarvis firefox"], "actions": [{ "switch": "firefox" }] },
     { "trigger": ["kit firefox privé"], "actions": [{ "open": "https://private.example.com" }] },
     { "trigger": ["kit copilote"], "actions": [{ "switch": "GitHub Copilot" }] },
-    // Not in the model's vocabulary: spelled as it sounds.
-    { "trigger": ["kit g tchat"], "actions": [{ "open": "https://chat.google.com" }] },
+    // Not a word: read letter by letter, then as it sounds.
+    { "trigger": ["kit gchat"], "actions": [{ "open": "https://chat.google.com" }] },
     {
       // Long, and harmful by mistake: voicy must be surer.
       "trigger": ["kit ferme la fenêtre"],
-      "min_confidence": 0.8,
+      "min_confidence": 0.7,
       "actions": [{ "open": "https://close.example.com" }]
     }
   ]

@@ -16,8 +16,7 @@ extended-description = """\
 Listens to the microphone all the time, and does what each command asks for: \
 switch to an app, open a web page, run a shell command, press keys. \
 For KDE Plasma 6. It downloads its French speech model on its first run."""
-# libstdc++6: for libvosk, loaded at run time.
-depends = "$auto, libstdc++6, pipewire-bin, curl, unzip, xdg-utils, kde-cli-tools, plasma-workspace (>= 4:6)"
+depends = "$auto, pipewire-bin, curl, unzip, xdg-utils, kde-cli-tools, plasma-workspace (>= 4:6)"
 maintainer-scripts = "packaging/scripts"
 assets = [
   ["target/release/voicy", "usr/bin/", "755"],
@@ -34,7 +33,6 @@ input-linux = "0.7"
 json5 = "1"
 ksni = { version = "0.3.9", default-features = false, features = ["async-io", "blocking"] }
 libc = "0.2"
-libloading = "0.9"
 schemars = "1"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1"
@@ -51,6 +49,10 @@ pedantic = { level = "warn", priority = -1 }
 undocumented_unsafe_blocks = "warn"
 dbg_macro = "warn"
 todo = "warn"
+
+# The networks are far too slow otherwise.
+[profile.dev]
+opt-level = 2
 
 [profile.release]
 lto = true

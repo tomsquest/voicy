@@ -1,0 +1,395 @@
+//! From sound to commands: what was heard, and whether to obey it.
+//!
+//! Nothing here acts, shows or writes anything: the microphone, `voicy replay` and
+//! the tests all go through the same [`Ears`], and get the same [`Heard`].
+
+mod background;
+mod eager;
+mod judge;
+pub mod segments;
+
+use std::ops::Range;
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::config::Config;
+use crate::sound::Frame;
+use crate::sound::microphone::Source;
+use crate::speech::{Decision, Model};
+use crate::sys::time::{Steps, timed};
+use crate::voice::{Obeyed, Voice, Voices};
+use judge::Judge;
+use segments::{Length, Moment, Segment, Segmenter};
+
+/// What to do of what was heard. A command is told by its index in the config.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Obeyed(usize),
+    /// Heard less surely than its `min_confidence`, or as well as another.
+    Unsure(usize),
+    /// In another voice than the user's.
+    OtherVoice(usize),
+    /// A command, that starts a speech too long.
+    Dropped(usize),
+    TooLong,
+    NoMatch,
+}
+
+/// A speech, and all that voicy made of it.
+pub struct Heard {
+    pub outcome: Outcome,
+    pub decision: Decision,
+    pub voice: Voice,
+    /// The speech until voicy answered it.
+    pub segment: Segment,
+    /// What answering took, from the end of the speech.
+    pub steps: Steps,
+    /// Those just before.
+    pub noises: Noises,
+}
+
+impl Heard {
+    /// The command to do, if any.
+    pub fn obeyed(&self) -> Option<usize> {
+        match self.outcome {
+            Outcome::Obeyed(command) => Some(command),
+            _ => None,
+        }
+    }
+
+    /// Whether it was too long for a command: talk, which is nobody's business.
+    pub fn is_conversation(&self) -> bool {
+        matches!(self.outcome, Outcome::Dropped(_) | Outcome::TooLong)
+    }
+}
+
+/// Speeches too short to be any: most of what the microphone hears.
+#[derive(Default, Clone, Copy)]
+pub struct Noises {
+    pub count: usize,
+    pub longest: Duration,
+}
+
+impl Noises {
+    pub fn add(&mut self, length: Duration) {
+        self.count += 1;
+        self.longest = self.longest.max(length);
+    }
+}
+
+/// What the ears heard so far, and what it took them.
+#[derive(Default)]
+pub struct Stats {
+    /// Speeches and noises.
+    pub sounds: usize,
+    pub noises: Noises,
+    decodings: u32,
+    /// What each step took, all sounds together.
+    pub steps: Steps,
+}
+
+impl Stats {
+    /// What a decoding took, on average.
+    pub fn per_decoding(&self) -> Duration {
+        self.steps.took("decode") / self.decodings.max(1)
+    }
+
+    /// Runs a step of an answer: counted in the `answer`, and in all.
+    fn step<T>(&mut self, answer: &mut Steps, name: &'static str, step: impl FnOnce() -> T) -> T {
+        let (result, took) = timed(step);
+        answer.add(name, took);
+        self.steps.sum(name, took);
+        result
+    }
+}
+
+/// Listens frame by frame, for the commands of a config.
+pub struct Ears {
+    segmenter: Segmenter,
+    judge: Judge,
+    /// The samples of the command obeyed in the current speech, whose rest is
+    /// ignored.
+    obeyed: Option<Range<usize>>,
+    /// Since the last speech.
+    noises: Noises,
+    stats: Stats,
+}
+
+impl Ears {
+    /// Obeys any voice. Also returns what is wrong with some phrases.
+    pub fn new(model: &Arc<Model>, config: &Config) -> Result<(Self, Vec<String>), String> {
+        let (judge, problems) = Judge::new(model, config)?;
+        let ears = Self {
+            segmenter: Segmenter::default(),
+            judge,
+            obeyed: None,
+            noises: Noises::default(),
+            stats: Stats::default(),
+        };
+        Ok((ears, problems))
+    }
+
+    /// The phrases listened for, and the index of each one's command.
+    pub fn phrases(&self) -> &[(String, usize)] {
+        self.judge.phrases()
+    }
+
+    pub fn obey_only(&mut self, voices: Voices) {
+        self.judge.obey_only(voices);
+    }
+
+    /// Gets used to how it sounds on `microphone`, and returns whom it obeys there.
+    pub fn hear_through(&mut self, microphone: &Source) -> Obeyed {
+        self.judge.hear_through(microphone)
+    }
+
+    /// Forgets all it heard, but how the last commands sounded.
+    pub fn forget(&mut self) {
+        self.segmenter = Segmenter::default();
+        self.judge.forget();
+        self.obeyed = None;
+        self.noises = Noises::default();
+    }
+
+    /// Takes the next frame. Answers a command as soon as it is sure of it, anything
+    /// else at the end of the speech, and each speech once; noises are only counted.
+    pub fn hear(&mut self, frame: &Frame) -> Option<Heard> {
+        self.judge.hear_background(frame);
+        let stats = &mut self.stats;
+        let (moment, segment) = (stats.steps).time_more("detect", || self.segmenter.push(frame))?;
+        let ended = moment == Moment::End;
+        let mut heard = match segment.length() {
+            _ if self.obeyed.is_some() => None,
+            Length::Command => self.judge.answer(moment, segment, stats),
+            _ if !ended => None,
+            Length::Noise => {
+                self.noises.add(segment.speech);
+                stats.noises.add(segment.speech);
+                None
+            }
+            Length::Conversation => Some(self.judge.answer_conversation(segment, stats)),
+        };
+        if let Some(heard) = &mut heard {
+            heard.noises = std::mem::take(&mut self.noises);
+            if heard.obeyed().is_some() {
+                self.obeyed = Some(heard.decision.said.clone());
+            }
+        }
+        if ended {
+            stats.sounds += 1;
+            let said = self.obeyed.take().unwrap_or_default();
+            (stats.steps).time_more("adapt", || self.judge.end(said));
+        }
+        heard
+    }
+
+    /// The noises since the last speech, when nothing comes after them.
+    pub fn noises_left(&mut self) -> Option<Noises> {
+        let noises = std::mem::take(&mut self.noises);
+        (noises.count > 0).then_some(noises)
+    }
+
+    pub fn stats(&self) -> &Stats {
+        &self.stats
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures::{recording, recordings_config};
+    use crate::sound::FRAME;
+    use segments::speeches;
+
+    /// Ears as the user's, but for the voice. They need the French model: the first
+    /// run downloads it into ~/.cache/voicy, as voicy itself does.
+    fn ears(config: &Config) -> Ears {
+        Ears::new(&Model::load().unwrap(), config).unwrap().0
+    }
+
+    fn hear_all<'f>(ears: &mut Ears, frames: impl IntoIterator<Item = &'f Frame>) -> Vec<Heard> {
+        frames
+            .into_iter()
+            .filter_map(|frame| ears.hear(frame))
+            .collect()
+    }
+
+    /// What each speech gave.
+    fn outcomes<'f>(ears: &mut Ears, frames: impl IntoIterator<Item = &'f Frame>) -> Vec<Outcome> {
+        let heard = hear_all(ears, frames);
+        heard.iter().map(|heard| heard.outcome).collect()
+    }
+
+    /// The index of the command that `phrase` asks for.
+    fn command(config: &Config, phrase: &str) -> usize {
+        let phrases = config.phrases();
+        phrases.iter().find(|(other, _)| other == phrase).unwrap().1
+    }
+
+    /// Whether the frame is well into a recording's speech.
+    fn loud(frame: &Frame) -> bool {
+        frame.iter().any(|&s| s.abs() > 1000)
+    }
+
+    /// A recording without the silence before its speech.
+    fn from_speech(recording: &[Frame]) -> &[Frame] {
+        &recording[recording.iter().position(loud).unwrap() - 4..]
+    }
+
+    #[test]
+    fn recordings_ask_for_the_right_commands() {
+        let config = recordings_config();
+        let mut ears = ears(&config);
+        for phrase in ["go code", "go claude", "go firefox", "go terminal"] {
+            let heard = outcomes(&mut ears, &recording(&phrase.replace(' ', "-")));
+            assert_eq!(
+                heard,
+                [Outcome::Obeyed(command(&config, phrase))],
+                "{phrase}"
+            );
+        }
+        // Talk, and a word heard as "j": no whole phrase, no action.
+        for name in ["quoi", "zizi"] {
+            let heard = outcomes(&mut ears, &recording(name));
+            assert_eq!(heard, [Outcome::NoMatch], "{name}");
+        }
+    }
+
+    /// Any speech tunes a recognizer, unless told not to: to a voice on the radio,
+    /// say, and it then misses the user's commands.
+    #[test]
+    fn only_commands_tune_it_to_the_voice_that_says_them() {
+        let config = recordings_config();
+        let confidence_after = |names: &[&str]| {
+            let mut ears = ears(&config);
+            for name in names {
+                hear_all(&mut ears, &recording(name));
+            }
+            let heard = hear_all(&mut ears, &recording("go-terminal"));
+            heard[0].decision.confidence.unwrap()
+        };
+        let same = |a: f64, b: f64| (a - b).abs() < 0.01;
+        let first = confidence_after(&[]);
+        assert!(same(confidence_after(&["quoi", "zizi", "quoi"]), first));
+        assert!(!same(confidence_after(&["go-claude", "go-code"]), first));
+    }
+
+    /// Speech right after a command makes one segment, too long for a command:
+    /// it is obeyed before that, and only once.
+    #[test]
+    fn a_command_is_obeyed_before_the_speech_that_follows_it() {
+        let config = recordings_config();
+        let mut ears = ears(&config);
+        let (first, speech) = (recording("go-terminal"), recording("go-firefox"));
+        let mut frames = first.iter();
+        let heard = frames.find_map(|frame| ears.hear(frame)).unwrap();
+        assert_eq!(heard.obeyed(), Some(command(&config, "go terminal")));
+        assert!(frames.len() > 0, "before the end");
+        // Straight to the speech, then its trailing silence: the segment ends.
+        let start = speech.iter().position(loud).unwrap();
+        assert_eq!(outcomes(&mut ears, &speech[start..]), []);
+        assert_eq!(ears.stats().sounds, 1);
+    }
+
+    #[test]
+    fn a_command_may_follow_another_closely() {
+        let mut config = recordings_config();
+        for at_the_end in [false, true] {
+            if at_the_end {
+                // It may be the start of another: obeyed once its segment ends.
+                let mut longer = config.commands[0].clone();
+                longer.trigger = vec!["go terminal claude".into()];
+                config.commands.push(longer);
+            }
+            let (first, second) = (recording("go-terminal"), recording("go-claude"));
+            let first_end = first.iter().rposition(loud).unwrap();
+            let frames = first[..first_end + 2].iter().chain(from_speech(&second));
+            let expected = ["go terminal", "go claude"]
+                .map(|phrase| Outcome::Obeyed(command(&config, phrase)));
+            assert_eq!(outcomes(&mut ears(&config), frames), expected);
+        }
+    }
+
+    #[test]
+    fn a_command_may_follow_talk_closely() {
+        let config = recordings_config();
+        let (talk, said) = (recording("quoi"), recording("go-claude"));
+        let end = talk.iter().rposition(loud).unwrap();
+        // The VAD measures about 400 ms: a little more than what ends a segment.
+        let frames = talk[..end + 12].iter().chain(from_speech(&said));
+        let claude = Outcome::Obeyed(command(&config, "go claude"));
+        assert_eq!(
+            outcomes(&mut ears(&config), frames),
+            [Outcome::NoMatch, claude]
+        );
+    }
+
+    #[test]
+    fn a_command_that_starts_a_speech_too_long_is_dropped() {
+        let mut config = recordings_config();
+        // Never sure enough to obey.
+        config.min_confidence = 2.0;
+        let (talk, said) = (recording("quoi"), recording("go-claude"));
+        let loud_part = |recording: &[Frame]| {
+            let end = recording.iter().rposition(loud).unwrap();
+            from_speech(&recording[..=end]).to_vec()
+        };
+        let mut long = loud_part(&said);
+        for _ in 0..8 {
+            long.extend(loud_part(&talk));
+        }
+        long.extend(vec![[0; FRAME]; 40]);
+        let talk_end = talk.iter().rposition(loud).unwrap();
+        let close = [&talk[..talk_end + 12], &long[..]].concat();
+        let voices = Voices::of(&[speeches(&recording("go-code")).concat()]);
+        for voices in [Voices::default(), voices] {
+            let mut ears = ears(&config);
+            ears.obey_only(voices);
+            for frames in [&long, &close] {
+                let heard = outcomes(&mut ears, frames);
+                let claude = Outcome::Dropped(command(&config, "go claude"));
+                assert_eq!(heard.last(), Some(&claude), "{heard:?}");
+                ears.forget();
+            }
+        }
+    }
+
+    /// As another voice would say it: a fourth higher, and faster.
+    fn by_another(speech: &[i16]) -> Vec<i16> {
+        (speech.chunks(4))
+            .flat_map(|four| four.iter().copied().take(3))
+            .collect()
+    }
+
+    #[test]
+    fn only_the_voice_learnt_is_obeyed() {
+        let config = recordings_config();
+        let terminal = command(&config, "go terminal");
+        let speeches = ["go-code", "go-firefox"].map(|name| speeches(&recording(name)).concat());
+        let others = speeches.each_ref().map(|speech| by_another(speech));
+        for (speeches, outcome) in [
+            (&speeches, Outcome::Obeyed(terminal)),
+            (&others, Outcome::OtherVoice(terminal)),
+        ] {
+            let mut ears = ears(&config);
+            ears.obey_only(Voices::of(speeches));
+            // Said once, whatever the looks and pauses before the end.
+            assert_eq!(outcomes(&mut ears, &recording("go-terminal")), [outcome]);
+        }
+    }
+
+    #[test]
+    fn a_command_too_short_is_a_noise_left() {
+        let config = recordings_config();
+        let mut ears = ears(&config);
+        let command = recording("go-claude");
+        let start = &from_speech(&command)[..10];
+        assert_eq!(
+            outcomes(&mut ears, start.iter().chain(&vec![[0; FRAME]; 40])),
+            []
+        );
+        assert_eq!(ears.noises_left().unwrap().count, 1);
+        assert!(ears.noises_left().is_none());
+        assert_eq!(ears.stats().noises.count, 1, "of the whole session");
+    }
+}

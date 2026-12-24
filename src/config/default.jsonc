@@ -1,0 +1,52 @@
+// voicy's config. voicy listens all the time. Say one of a command's triggers,
+// e.g. "kit terminal", and it switches to that app, opens a web page, runs a
+// command, or presses keys.
+//
+// Each option is described in schema.json, next to this file: an editor that
+// reads it shows the description, completes, and checks what you write.
+//
+// Edit it with `voicy config edit`, which checks it and has voicy read it again.
+// Edited otherwise, it applies at the next Resume from the tray icon, or
+// `voicy restart`. A mistake stops voicy from listening: a notification says
+// where it is.
+//
+// voicy's log (`voicy logs`) says what became of each speech, and why.
+{
+  "$schema": "./schema.json",
+
+  // How sure voicy must be of a command, from 0 to 1. Under it, it only asks
+  // "Switch to ...?". Higher: fewer commands by mistake, more commands missed.
+  // `voicy learn` finds yours.
+  "min_confidence": 0.6,
+
+  // Show what a command does, e.g. "Switch to Firefox". Errors always show.
+  "notifications": true,
+
+  // Where to record what voicy decodes: your speech, kept until you delete it.
+  // Off by default. See https://github.com/tomsquest/voicy/blob/main/docs/debug.md
+  // "record_dir": "/tmp/voicy",
+
+  // The commands:
+  // - trigger: the phrases you say, in any words, made up or not. One heard badly
+  //   may be written as it sounds, in the phonetic alphabet: "kit /ʒitʃat/".
+  // - actions: what voicy does, in order, each one of
+  //   {"switch": "firefox"}                  an app, by its desktop file id
+  //   {"open": "https://github.com"}         a web page
+  //   {"run": "murmure --transcription"}     a shell command
+  //   {"keys": "ctrl+enter"}                 keys, in the window in front
+  // - min_confidence: optional, for this command only.
+  // - notification_text: optional, what voicy shows, in place of e.g. "Switch to Firefox".
+  //
+  // For example:
+  //   {
+  //     "trigger": ["kit close the window"],
+  //     // Harmful by mistake: voicy must be surer.
+  //     "min_confidence": 0.7,
+  //     "actions": [{ "keys": "alt+f4" }]
+  //   }
+  "commands": [
+    { "trigger": ["kit terminal"], "actions": [{ "switch": "org.kde.konsole" }] },
+    { "trigger": ["kit settings"], "actions": [{ "switch": "systemsettings" }] },
+    { "trigger": ["kit wikipedia"], "actions": [{ "open": "https://en.wikipedia.org" }] }
+  ]
+}

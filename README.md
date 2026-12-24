@@ -50,7 +50,7 @@ It needs `pw-record`, `curl` and `unzip`, and `~/.local/bin` in your `PATH`.
 
 ## First run
 
-1. Voicy downloads its speech model, about 50 MB.
+1. Voicy downloads its two models, about 50 MB.
 2. Three bars show up in the tray, like KITT's voice box. Click them to pause or resume.
 
    <img src="docs/tray.svg" alt="The tray icon: three bars when listening, crossed out in red when paused" width="300">
@@ -68,7 +68,7 @@ It obeyed by mistake, or missed a command? See [Debug](docs/debug.md).
 
 ```jsonc
 {
-  // How sure voicy must be of each word, from 0 to 1. `voicy learn` finds yours
+  // How sure voicy must be of a command, from 0 to 1. `voicy learn` finds yours
   "min_confidence": 0.6,
 
   // Show what a command does, e.g. "Switch to Firefox". Errors always show
@@ -87,8 +87,8 @@ It obeyed by mistake, or missed a command? See [Debug](docs/debug.md).
     { "trigger": ["kit terminal"], "actions": [{ "switch": "com.mitchellh.ghostty" }] },
     { "trigger": ["kit code"], "actions": [{ "switch": "jetbrains-idea" }] },
 
-    // Open a page. "gchat" isn't a word the model knows: spell it as it sounds
-    { "trigger": ["kit g tchat", "kit g chatte"], "actions": [{ "open": "https://chat.google.com" }] },
+    // Open a page. Any word will do, made up or not
+    { "trigger": ["kit gchat"], "actions": [{ "open": "https://chat.google.com" }] },
 
     // Several actions: go to Claude, then dictate
     {
@@ -97,7 +97,7 @@ It obeyed by mistake, or missed a command? See [Debug](docs/debug.md).
     },
 
     // Press keys. Harmful by mistake: voicy must be surer
-    { "trigger": ["kit close"], "min_confidence": 0.95, "actions": [{ "keys": "alt+f4" }] }
+    { "trigger": ["kit bye bye"], "min_confidence": 0.7, "actions": [{ "keys": "alt+f4" }] }
   ]
 }
 ```
@@ -109,6 +109,9 @@ Not a Bluetooth headset's: music would sound like a phone call.
 
 Your editor completes and explains every option, thanks to the `schema.json` next to it.
 
+Voicy reads a new word as French or English would. If it hears yours badly, `voicy command add`
+listens to you say it, and writes it as it sounds: `"kit /ʒitʃat/"`.
+
 ## Pick your prefix
 
 Every command starts with the same word. Pick one you never say in a conversation:
@@ -116,10 +119,12 @@ in French, an English word or a name does well.
 
 | Prefix | Why |
 | --- | --- |
-| **`kit`** | The default. The model doesn't know "KITT", but it sounds the same |
+| **`kit`** | The default. Sounds like "KITT", and like little else |
 | `jarvis` | Wrong movie, good prefix |
 | `copilote` | For the co-driver's seat |
-| `go` | Short and quick |
+| `go` | Short and quick, but missed three times as often as `kit` |
+
+Then pick names that sound different: "claude" and "close" are one sound apart, and get mixed up.
 
 ## Teach it your voice
 
@@ -135,7 +140,7 @@ Say each phrase three times, then talk for a minute. Voicy then:
 - suggests the `min_confidence` that makes the fewest mistakes with your microphone.
 
 Once per microphone. It's a filter, not a lock.
-To obey any voice again, delete `~/.local/share/voicy/voices.json`, then
+To obey any voice again, delete `~/.local/share/voicy/voiceprints.json`, then
 `voicy restart`.
 
 ## CLI
@@ -161,28 +166,31 @@ voicy learn           learn your voice, tune min_confidence
 ## Limits
 
 - **KDE Plasma 6**, on Linux x86_64 (glibc 2.35 or later).
-- **French**: the model only knows French words, and some English ones.
+- **French**: it knows the sounds of French. A word in another language is heard with a French accent.
 - **Your microphone**: a laptop's, in a noisy room, hears badly. No magic here.
+- **Speech without a pause** behind you, people or a video: Voicy misses 4 commands of 5.
 
 ## How it works
 
 ```
- microphone ──▶ VAD ────────▶ filter ───────▶ Vosk ─────────▶ action
- PipeWire       earshot       0.2 to 2 s      knows only      app, page,
-                "speech?"     "a command?"    your phrases    command, keys
+ microphone ──▶ VAD ────────▶ filter ───────▶ sounds ───────▶ action
+ PipeWire       earshot       0.2 to 3 s      "k i t k l ɔ d" app, page,
+                "speech?"     "a command?"    a phrase?       command, keys
 ```
 
-Why Vosk? The best of ten candidates: see [the bench](docs/models-bench.md).
+Voicy turns speech into sounds, not words, and looks for your phrases among them: so any word
+works. The sounds come from the network of Vosk's small French model, the best of ten candidates
+in [the bench](docs/models-bench.md). Your voice is told from others by
+[ReDimNet2](https://github.com/PalabraAI/redimnet2) B0, by Palabra.ai. Voicy runs both itself, in Rust.
 
-Vosk and its model come from [their](https://github.com/alphacep/vosk-api)
-[sites](https://alphacephei.com/vosk/models), or from
+It downloads them from [Vosk's site](https://alphacephei.com/vosk/models) and Palabra.ai's, or from
 [our copy](https://github.com/tomsquest/voicy/releases/tag/models-2026-12) if one is down.
 
 ## Performance
 
 | Response, once you stop speaking | CPU | RAM |
 | --- | --- | --- |
-| 0.1 s (median), 0.4 s (95th percentile) | 2% of one core | 150 MB, 20 MB when paused |
+| 10 ms (median), 60 ms (95th percentile) | 3% of one core | 30 MB, less when paused |
 
 Measured in real use, on an Intel Core Ultra 9 275HX.
 
