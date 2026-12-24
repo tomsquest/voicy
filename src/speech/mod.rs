@@ -67,7 +67,7 @@ pub struct Decision {
     pub command: Option<usize>,
     /// The command best heard so far, whatever was said next.
     pub starts_with: Option<usize>,
-    /// The command's phrase; else the sounds, between slashes; else nothing.
+    /// The command's phrase; else the sounds, in French letters; else nothing.
     pub heard: String,
     /// The command's, from 0 to 1. Every `min_confidence` relies on its scale: 1 is a
     /// perfect match, 0.6 the worst that is usual.
@@ -331,15 +331,10 @@ impl Recognizer {
         let starts_with = passed.filter(|found| like_a_phrase(found)).map(command_of);
         let Some(found) = self.spotter.found(progress).filter(like_a_phrase) else {
             let words = Spotter::sounds(progress);
-            let words: Vec<String> = words.iter().map(|word| spelling::ipa(word)).collect();
-            let sounds = words.join(" ");
+            let words: Vec<String> = words.iter().map(|word| spelling::letters(word)).collect();
             return Decision {
                 starts_with,
-                heard: if sounds.is_empty() {
-                    sounds
-                } else {
-                    format!("/{sounds}/")
-                },
+                heard: words.join(" "),
                 ..Decision::default()
             };
         };
@@ -516,6 +511,14 @@ mod tests {
             let decision = recognizer.decide(&go_terminal());
             assert_eq!(decision.starts_with, Some(1), "{phrase}");
         }
+    }
+
+    #[test]
+    fn what_is_no_phrase_is_told_in_letters() {
+        let (mut recognizer, _) = recognizer(&["kit firefox"]);
+        let decision = recognizer.decide(&go_terminal());
+        assert_eq!(decision.command, None);
+        assert!(decision.heard.contains("taminal"), "{}", decision.heard);
     }
 
     #[test]

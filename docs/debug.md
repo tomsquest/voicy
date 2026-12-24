@@ -12,7 +12,7 @@ measures, as `name=value`.
 ok          kit claude: switch to com.anthropic.Claude | confidence=1.00 voice=0.60 speech=496ms level=-19dB response=8ms decode=1ms voiceprint=7ms
 done        kit claude: switch to com.anthropic.Claude | took=5ms switch=5ms
 no match    heard nothing | speech=448ms level=-31dB noises=2 longest_noise=48ms
-no match    heard /i fo kə ʒi al/ | speech=1056ms level=-24dB
+no match    heard i fo keu ji al | speech=1056ms level=-24dB
 ```
 
 | Line | The speech | If you did say a command |
@@ -22,7 +22,7 @@ no match    heard /i fo kə ʒi al/ | speech=1056ms level=-24dB
 | `unsure`: `another command or word fits as well` | sounds as much like another command, or a word that is none: "kit close", for "kit claude" | say it more clearly; or change its phrase |
 | `other voice` | said one, in a voice too far from yours | `voicy learn`, on this microphone |
 | `dropped` | starts with one, but goes on for too long | say it within 3 s |
-| `no match` | says no command | see how it sounded, between slashes; `voicy command add` can write your phrase that way |
+| `no match` | says no command | see how it sounded, in French letters: `klo`, for "claude" cut short. If voicy often hears your phrase that way, `voicy command add` finds how to write it |
 | `too long` | was a conversation | |
 
 - `confidence`: how much it sounded like the command, from 0 to 1.

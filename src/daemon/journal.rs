@@ -265,9 +265,9 @@ mod tests {
             ),
             (
                 Outcome::NoMatch,
-                ("/i kɔ̃t/", None),
+                ("i konte", None),
                 Voice::Unchecked,
-                "no match    heard /i kɔ̃t/ |",
+                "no match    heard i konte |",
             ),
             (
                 Outcome::Unsure(0),
@@ -315,9 +315,9 @@ mod tests {
             ),
             (
                 Outcome::TooLong,
-                ("/i kɔ̃t/", None),
+                ("i konte", None),
                 Voice::Unchecked,
-                "too long    over 3008 ms; heard /i kɔ̃t/ |",
+                "too long    over 3008 ms; heard i konte |",
             ),
         ] {
             assert_eq!(

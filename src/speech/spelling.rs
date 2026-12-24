@@ -1,6 +1,6 @@
 //! From letters to sounds: French spelling rules, for the words the model
 //! doesn't know, such as names and made-up words, and how the usual apps' names
-//! are really said.
+//! are really said. And back, for the user to read what was heard.
 
 use super::lexicon::{SYMBOLS, Sound, symbol};
 
@@ -307,13 +307,11 @@ fn spelled_out(word: &str) -> Option<&str> {
 }
 
 fn without_schwa(way: &[Sound]) -> Option<Vec<Sound>> {
-    let vowels = "u i œ̃ ɔ̃ ɛ̃ ø ɔ a œ ɑ̃ ɛ y e o";
     let shorter: Vec<Sound> = (way.iter().copied())
         .filter(|&sound| symbol(sound) != "ə")
         .collect();
-    let speakable = shorter
-        .iter()
-        .any(|&sound| vowels.split(' ').any(|vowel| vowel == symbol(sound)));
+    let speakable =
+        (shorter.iter().map(|&sound| symbol(sound))).any(|sound| is_oral(sound) || is_nasal(sound));
     (speakable && shorter.len() < way.len()).then_some(shorter)
 }
 
@@ -465,8 +463,101 @@ pub fn ipa(way: &[Sound]) -> String {
     way.iter().map(|&sound| symbol(sound)).collect()
 }
 
+/// The sounds of a word in French letters: "goklode". Read again, they nearly always
+/// give the same sounds, or ones hard to tell from them.
+pub fn letters(way: &[Sound]) -> String {
+    let mut text = String::new();
+    let mut rest = way;
+    let mut before = "";
+    while let [first, others @ ..] = rest {
+        let sound = symbol(*first);
+        let next = |i: usize| others.get(i).map_or("", |&sound| symbol(sound));
+        let (next, after) = (next(0), next(1));
+        let (written, taken) = match (sound, next) {
+            ("w", "a") if !is_open(after) => ("oi", 2),
+            ("j", "ɛ̃") if !is_oral(before) && !is_open(after) => ("ien", 2),
+            _ => (in_place(before, sound, next, after), 1),
+        };
+        if is_nasal(before) && (is_open(sound) || matches!(sound, "n" | "m")) {
+            text.push('-');
+        } else if sound != "j"
+            // Together, they would be another vowel.
+            && matches!(
+                (text.chars().last(), written.chars().next()),
+                (Some('a'), Some('i' | 'u')) | (Some('o'), Some('i' | 'u' | 'o' | 'e'))
+            )
+        {
+            text.push('h');
+        }
+        text.push_str(written);
+        before = symbol(rest[taken - 1]);
+        rest = &rest[taken..];
+    }
+    // Silent without it.
+    if matches!(before, "n" | "t" | "d" | "p" | "s" | "z" | "g") {
+        text.push('e');
+    }
+    text
+}
+
+/// The letters of `sound` between these others, "" for none.
+fn in_place(before: &str, sound: &'static str, next: &str, after: &str) -> &'static str {
+    let last = next.is_empty();
+    // With an "n" or an "m", they may be read as a nasal vowel.
+    let may_be_nasal = matches!(before, "a" | "i" | "o" | "ɔ" | "y");
+    match sound {
+        "j" if matches!(before, "o" | "ɔ" | "y") => "ï",
+        "j" if before == "i" && is_open(next) => "ll",
+        "j" if before == "i" => "lle",
+        "j" if is_oral(before) && is_open(next) => "ill",
+        "j" if is_oral(before) => "ille",
+        "e" | "ɛ" if next == "j" => "e",
+        "i" if is_oral(before) => "ï",
+        "ə" if !before.is_empty() && !is_open(next) && next != "s" && is_open(after) => "e",
+        "n" if may_be_nasal && !last && !is_open(next) => "nn",
+        "m" if may_be_nasal && matches!(next, "b" | "p") => "mm",
+        // Between vowels, an "s" is a "z".
+        "s" if is_oral(before) && (last || is_open(next)) => "ss",
+        "g" if last || matches!(next, "i" | "e" | "ɛ" | "ə" | "ø" | "œ" | "ɛ̃" | "j") => "gu",
+        "u" | "w" => "ou",
+        "ø" | "œ" | "ə" => "eu",
+        "y" | "ɥ" => "u",
+        "ɔ" => "o",
+        "ɛ" => "è",
+        "e" => "é",
+        "ɔ̃" => "on",
+        "ɑ̃" => "an",
+        "ɛ̃" => "in",
+        "œ̃" => "un",
+        "j" => "y",
+        "ʒ" => "j",
+        "ʃ" => "ch",
+        "ŋ" => "ng",
+        "ʁ" => "r",
+        "x" => "kh",
+        same => same,
+    }
+}
+
+fn is_nasal(sound: &str) -> bool {
+    sound.ends_with('\u{303}')
+}
+
+fn is_oral(sound: &str) -> bool {
+    matches!(
+        sound,
+        "u" | "i" | "ø" | "ɔ" | "a" | "œ" | "ə" | "ɛ" | "y" | "e" | "o"
+    )
+}
+
+/// Whether its letters start with a vowel.
+fn is_open(sound: &str) -> bool {
+    is_oral(sound) || is_nasal(sound) || matches!(sound, "j" | "w" | "ɥ")
+}
+
 #[cfg(test)]
 mod tests {
+    use super::super::lexicon::is_slight;
     use super::*;
 
     fn said(word: &str) -> Vec<String> {
@@ -514,6 +605,68 @@ mod tests {
         assert_eq!(new("kit", "kitʒitʃat", &[]), "ʒitʃat");
         assert_eq!(new("go", "loʒitʃat", &[]), "ʒitʃat");
         assert_eq!(new("kit", "kitbugimɛ̃tnɑ̃", &way("mɛ̃tənɑ̃")), "bugi");
+    }
+
+    #[test]
+    fn sounds_are_written_in_letters_that_read_the_same() {
+        for (ipa_heard, expected) in [
+            ("gotaminal", "gotaminal"),
+            ("goklɔd", "goklode"),
+            ("nɔ̃setɛ̃", "nonsétin"),
+            ("nulin", "nouline"),
+            ("klo", "klo"),
+            ("ʒitʃat", "jitchate"),
+            ("ʃɑ̃te", "chanté"),
+            ("ʒəmɛ", "jemè"),
+            ("dø", "deu"),
+            ("vwa", "voi"),
+            ("ʒwɛ̃", "jouin"),
+            ("bjɛ̃", "bien"),
+            ("sɥi", "sui"),
+            ("intɛl", "inntèl"),
+            ("simpl", "simmpl"),
+            ("mami", "mami"),
+            ("gide", "guidé"),
+            ("bag", "bague"),
+            ("pase", "passé"),
+            ("fas", "fasse"),
+            ("tasjɔ̃", "tassyon"),
+            ("poze", "pozé"),
+            ("maiz", "maïze"),
+            ("kaut", "kaoute"),
+            ("kayt", "kahute"),
+            ("koɔpeʁe", "kohopéré"),
+            ("fij", "fille"),
+            ("fije", "fillé"),
+            ("abɛj", "abeille"),
+            ("tʁavaje", "travaillé"),
+            ("paʁkiŋ", "parking"),
+            ("zigzag", "zigzague"),
+        ] {
+            let heard = sounds(ipa_heard).unwrap();
+            let written = letters(&heard);
+            assert_eq!(written, expected, "{ipa_heard}");
+            let alike = |(&a, &b): (&Sound, &Sound)| a == b || is_slight((Some(a), Some(b)));
+            let same =
+                |way: &Vec<Sound>| way.len() == heard.len() && way.iter().zip(&heard).all(alike);
+            assert!(
+                ways(&written, None).iter().any(same),
+                "{ipa_heard}: {:?}",
+                said(&written)
+            );
+        }
+    }
+
+    #[test]
+    fn some_sounds_are_told_but_cant_be_read_again() {
+        for (heard, expected) in [
+            ("kɔ̃mi", "kon-mi"),
+            ("ʃɑ̃kɔ̃i", "chankon-i"),
+            ("kobɔj", "koboï"),
+            ("ʒve", "jvé"),
+        ] {
+            assert_eq!(letters(&sounds(heard).unwrap()), expected);
+        }
     }
 
     #[test]

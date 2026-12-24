@@ -108,7 +108,7 @@ fn one_apart(a: &[Sound], b: &[Sound]) -> Option<(Option<Sound>, Option<Sound>)>
 }
 
 /// Whether this difference between two words is easily not heard, or not made.
-fn is_slight((a, b): (Option<Sound>, Option<Sound>)) -> bool {
+pub fn is_slight((a, b): (Option<Sound>, Option<Sound>)) -> bool {
     match (a.map(symbol), b.map(symbol)) {
         (Some(a), Some(b)) => ALIKE
             .iter()
