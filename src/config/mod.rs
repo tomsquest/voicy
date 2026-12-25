@@ -1,8 +1,5 @@
-//! The commands voicy answers to, and its few settings, from
-//! ~/.config/voicy/config.jsonc.
-//!
-//! The doc comments of what the file holds are for the user: they go into its
-//! JSON schema, which editors show.
+//! The doc comments of the config's options are for the user: they go into its JSON
+//! schema, which editors show.
 
 pub mod chord;
 mod edit;
@@ -18,7 +15,6 @@ use crate::sys::{files, warn};
 use chord::Chord;
 pub use edit::{add_command, set_min_confidence};
 
-/// Written on first run.
 pub const DEFAULT: &str = include_str!("default.jsonc");
 
 /// voicy's config: the commands it obeys, and a few settings.
@@ -70,7 +66,6 @@ fn yes() -> bool {
     true
 }
 
-/// A directory, `~/` expanded; `None` when empty.
 fn dir<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<PathBuf>, D::Error> {
     let text = String::deserialize(deserializer)?;
     let text = text.trim();
@@ -90,7 +85,6 @@ fn dir<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<PathB
     Ok(Some(dir))
 }
 
-/// Trimmed; `None` when blank.
 fn text<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
     let text = String::deserialize(deserializer)?;
     let text = text.trim();
@@ -105,7 +99,6 @@ fn confidence<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<f64, 
     Ok(confidence)
 }
 
-/// A command's own [`confidence`].
 fn own_confidence<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<f64>, D::Error> {
@@ -145,11 +138,8 @@ pub struct Command {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "RawAction")]
 pub enum Action {
-    /// An app, by its desktop file id.
     Switch(String),
-    /// An http(s) URL, for the default browser.
     Open(String),
-    /// A shell command.
     Run(String),
     Keys(Chord),
 }
@@ -226,8 +216,7 @@ impl TryFrom<RawAction> for Action {
     }
 }
 
-/// The host of an http(s) URL, without its user: `github.com` for
-/// `https://me@github.com/a`; None for another URL, or one with a space.
+/// Without its user: `github.com` for `https://me@github.com/a`.
 pub fn host(url: &str) -> Option<&str> {
     let rest = ["https://", "http://"].iter().find_map(|scheme| {
         let start = url.get(..scheme.len())?;
@@ -243,13 +232,11 @@ pub fn host(url: &str) -> Option<&str> {
 }
 
 impl Config {
-    /// `$XDG_CONFIG_HOME/voicy/config.jsonc`, or `~/.config/voicy/config.jsonc`.
     pub fn default_path() -> PathBuf {
         files::xdg_dir("XDG_CONFIG_HOME", ".config").join("voicy/config.jsonc")
     }
 
-    /// Writes the default config at `path`, if there is none, and the schema
-    /// next to it, which a new voicy may change.
+    /// The schema is written each time: a new voicy may change it.
     pub fn create(path: &Path) -> Result<(), String> {
         if !path.exists() {
             files::write(path, DEFAULT)?;
@@ -267,7 +254,6 @@ impl Config {
         Ok(())
     }
 
-    /// The commands, one per line: their phrases, then what they do.
     pub fn list(&self) -> String {
         let rows: Vec<(String, String)> = self
             .commands
@@ -284,7 +270,6 @@ impl Config {
         })
     }
 
-    /// Reads the config, writing the default one first if there is none.
     pub fn load(path: &Path) -> Result<Self, String> {
         Self::create(path)?;
         Self::read(path)
@@ -324,14 +309,12 @@ impl Config {
         Ok(config)
     }
 
-    /// The confidence command `i` takes.
     pub fn min_confidence(&self, i: usize) -> f64 {
         self.commands[i]
             .min_confidence
             .unwrap_or(self.min_confidence)
     }
 
-    /// Whether a command has such an action.
     pub fn any_action(&self, wanted: impl Fn(&Action) -> bool) -> bool {
         self.commands
             .iter()
@@ -339,7 +322,6 @@ impl Config {
             .any(wanted)
     }
 
-    /// Every phrase voicy listens for, lower case, and the index of its command.
     pub fn phrases(&self) -> Vec<(String, usize)> {
         self.commands
             .iter()
@@ -357,7 +339,6 @@ impl Config {
 }
 
 impl Command {
-    /// How the command is shown in the log.
     pub fn first_phrase(&self) -> &str {
         self.trigger
             .iter()
@@ -366,17 +347,15 @@ impl Command {
             .unwrap_or("?")
     }
 
-    /// For the log: `switch to firefox, press enter`.
     pub fn what_it_does(&self) -> String {
         let actions: Vec<String> = self.actions.iter().map(ToString::to_string).collect();
         actions.join(", ")
     }
 }
 
-/// The config's JSON schema: its options, described, for editors.
 fn schema_text() -> String {
     let mut schema = schemars::schema_for!(Config);
-    // Rust's, not the file's: a null. The descriptions say them.
+    // Rust's defaults, not the file's: a null for some. The descriptions say them.
     RecursiveTransform(|schema: &mut Schema| {
         schema.remove("default");
     })
@@ -384,7 +363,6 @@ fn schema_text() -> String {
     format!("{:#}\n", schema.as_value())
 }
 
-/// For the log: `switch to firefox`, `open https://github.com`.
 impl std::fmt::Display for Action {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -397,7 +375,6 @@ impl std::fmt::Display for Action {
 }
 
 impl Action {
-    /// For the log's timings.
     pub fn name(&self) -> &'static str {
         match self {
             Self::Switch(_) => "switch",
@@ -408,7 +385,6 @@ impl Action {
     }
 }
 
-/// Lower case, single spaces: how phrases are compared.
 pub fn words(text: &str) -> String {
     text.split_whitespace()
         .map(str::to_lowercase)
@@ -422,12 +398,10 @@ mod tests {
 
     const COMMAND: &str = r#"{"trigger": ["a"], "actions": [{"switch": "a"}]}"#;
 
-    /// A config with these settings, and one command.
     fn settings(settings: &str) -> Result<Config, String> {
         Config::parse(&format!("{{{settings} \"commands\": [{COMMAND}]}}"))
     }
 
-    /// A config with one command, "a", with these fields.
     fn command(fields: &str) -> Result<Config, String> {
         Config::parse(&format!(
             "{{\"commands\": [\n{{\"trigger\": [\"a\"], {fields}}}]}}"
@@ -459,7 +433,6 @@ mod tests {
         );
     }
 
-    /// The default config shows every setting, with its default.
     #[test]
     fn the_default_config_holds_the_defaults() {
         let shown = Config::parse(DEFAULT).unwrap();

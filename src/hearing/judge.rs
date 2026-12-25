@@ -1,6 +1,3 @@
-//! Judges a speech: which command it asks for, whether that is sure enough, whether
-//! the voice is the user's, and whether to answer now or to wait for more.
-
 use std::cell::OnceCell;
 use std::ops::Range;
 use std::sync::Arc;
@@ -52,19 +49,15 @@ impl Judge {
         self.voices.hear_through(microphone)
     }
 
-    /// Forgets the speech, and the noise behind it.
     pub fn forget(&mut self) {
         self.end(0..0);
         self.background = Background::default();
     }
 
-    /// Takes every frame, speech or not.
     pub fn hear_background(&mut self, frame: &Frame) {
         self.background.hear(frame);
     }
 
-    /// Follows the speech, from its start to `moment`, and answers it once sure of a
-    /// command, or at its end.
     pub fn answer(
         &mut self,
         moment: Moment,
@@ -137,10 +130,9 @@ impl Judge {
         })
     }
 
-    /// Answers a whole speech, too long for a command: its start may be one, missed.
+    /// Its start may be a command, missed.
     pub fn answer_conversation(&mut self, segment: &Segment, stats: &mut Stats) -> Heard {
         let speech = Speech::new(segment.start(), segment.spoken(), None);
-        // Followed already, or nearly.
         let decide = || self.recognizer.decide(speech.samples);
         let decision = stats.steps.time_more("decode", decide);
         stats.decodings += 1;
@@ -162,20 +154,18 @@ impl Judge {
         }
     }
 
-    /// The speech is over. It held a command in the samples `said`: gets used to how
-    /// the user sounds from them alone, not from anyone's talk.
+    /// Gets used to how the user sounds from the samples `said` alone, a command's: not
+    /// from anyone's talk.
     pub fn end(&mut self, said: Range<usize>) {
         self.recognizer.end(said);
         self.eager = Eager::default();
     }
 }
 
-/// Each command's `min_confidence`.
 struct Limits(Vec<f64>);
 
 impl Limits {
-    /// Whether a command was heard surely enough to obey it at this `moment`: the
-    /// sooner, the surer it must be, as the user may go on.
+    /// The sooner, the surer it must be: the user may go on.
     fn enough(&self, decision: &Decision, moment: Moment) -> bool {
         let (worst, least) = match moment {
             Moment::Speech | Moment::Quiet => (Doubt::None, eager::MIN_CONFIDENCE),
@@ -187,12 +177,10 @@ impl Limits {
     }
 }
 
-/// What there is to hear of a speech, as recorded and cleaned of a loud noise.
 struct Speech<'a> {
     samples: &'a [i16],
-    /// The samples that aren't silence, maybe more than there are.
+    /// Maybe more than there are.
     spoken: Range<usize>,
-    /// None to never clean it.
     background: Option<&'a Background>,
     cleaned: OnceCell<Option<Vec<i16>>>,
 }
@@ -207,7 +195,6 @@ impl<'a> Speech<'a> {
         }
     }
 
-    /// None when no noise is loud enough to hide it.
     fn cleaned(&self) -> Option<&[i16]> {
         let background = self.background?;
         let clean = || {
@@ -217,9 +204,8 @@ impl<'a> Speech<'a> {
         self.cleaned.get_or_init(clean).as_deref()
     }
 
-    /// Where to hear the voice, the best first: in the phrase, or in all that was
-    /// spoken, as a phrase may be too short to tell; then in the same, cleaned.
-    /// Without the silences: they sound alike, whoever speaks.
+    /// The best first: the phrase may be too short to tell. Without the silences: they
+    /// sound alike, whoever speaks.
     fn parts(&self, said: &Range<usize>) -> impl Iterator<Item = &[i16]> {
         let ranges = [said.clone(), self.spoken.clone()];
         let cleaned = std::iter::once_with(|| self.cleaned()).flatten();
@@ -228,7 +214,6 @@ impl<'a> Speech<'a> {
     }
 }
 
-/// The samples of `range` that there are.
 fn part<'a>(samples: &'a [i16], range: &Range<usize>) -> &'a [i16] {
     let end = range.end.min(samples.len());
     samples.get(range.start..end).unwrap_or_default()

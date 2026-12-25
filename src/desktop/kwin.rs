@@ -1,5 +1,3 @@
-//! One-shot scripts, run in `KWin` over D-Bus.
-
 use std::path::PathBuf;
 use std::sync::mpsc::{self, SyncSender};
 use std::time::Duration;
@@ -8,8 +6,7 @@ use zbus::Connection;
 
 use crate::sys::{files, unique_name};
 
-/// How long a script has to answer.
-const ANSWER: Duration = Duration::from_secs(1);
+const SCRIPT_TIMEOUT: Duration = Duration::from_secs(1);
 
 #[derive(Clone)]
 pub struct Kwin {
@@ -17,7 +14,6 @@ pub struct Kwin {
     scripts: PathBuf,
 }
 
-/// Where a script answers voicy, once.
 struct Answer(SyncSender<bool>);
 
 #[zbus::interface(name = "com.tomsquest.voicy.Answer")]
@@ -35,7 +31,6 @@ impl Kwin {
         })
     }
 
-    /// Has voicy answer at `path`, for a script to call it back.
     pub fn serve(
         &self,
         path: &str,
@@ -46,19 +41,17 @@ impl Kwin {
             .map_err(|e| format!("D-Bus: {e}"))
     }
 
-    /// voicy's name on the bus, for a script to call it back.
     pub fn me(&self) -> Result<&str, String> {
         let name = self.connection.unique_name();
         Ok(name.ok_or("no D-Bus name")?.as_str())
     }
 
-    /// Runs `script` once, then unloads it. Commands act at the same time: under one
-    /// name, a script would unload another's.
+    /// Under a name of its own: commands act at the same time, and one would unload
+    /// another's script.
     pub fn run(&self, script: &str) -> Result<(), String> {
         self.run_as(&unique_name(), script)
     }
 
-    /// Whether `condition`, in JavaScript, is true in `KWin`.
     pub fn ask(&self, condition: &str) -> Result<bool, String> {
         let name = unique_name();
         let object = format!("/com/tomsquest/voicy/{name}");
@@ -70,7 +63,7 @@ impl Kwin {
         self.serve(&object, Answer(tx))?;
         let answer = self.run_as(&name, &script).and_then(|()| {
             answer
-                .recv_timeout(ANSWER)
+                .recv_timeout(SCRIPT_TIMEOUT)
                 .map_err(|_| "KWin doesn't answer".into())
         });
         let server = self.connection.object_server();

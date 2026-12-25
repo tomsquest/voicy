@@ -1,8 +1,7 @@
-//! Recordings of what was said: WAV files, whose names say what is in them.
-//!
-//! voicy writes `<time>_action_kit-claude_0.98.wav` for what it heard, named
-//! after what it did, and `<time>_said_kit-claude.wav` for what it asked the user
-//! to say. Both hold that command; any other name means that none was said.
+//! The names say what is in the files: `<time>_action_kit-claude_0.98.wav` for what
+//! voicy heard, named after what it did, and `<time>_said_kit-claude.wav` for what it
+//! asked the user to say. Both hold that command; any other name means that none was
+//! said.
 
 use std::fs::{DirBuilder, OpenOptions};
 use std::io::BufWriter;
@@ -12,13 +11,9 @@ use std::path::Path;
 use crate::sound::{FRAME, Frame, SAMPLE_RATE};
 use crate::sys::{files, time};
 
-/// What the names say of a recording that holds a command: one that voicy obeyed...
 pub const OBEYED: &str = "action";
-/// ...or that it asked the user to say.
 const SAID: &str = "said";
 
-/// Names a recording of what voicy heard: when, what it did, what it heard, and how
-/// sure it was, if it heard any word. Milliseconds keep names apart.
 pub fn name_heard(outcome: &str, heard: &str, confidence: Option<f64>) -> String {
     let mut words = slug(heard);
     if words.is_empty() {
@@ -28,12 +23,10 @@ pub fn name_heard(outcome: &str, heard: &str, confidence: Option<f64>) -> String
     named(&format!("{outcome}_{words}{confidence}"))
 }
 
-/// Names a recording of the user saying `phrase`, as asked.
 pub fn name_said(phrase: &str) -> String {
     named(&format!("{SAID}_{}", slug(phrase)))
 }
 
-/// Names a recording of the user talking, without any command.
 pub fn name_talk() -> String {
     named("talk")
 }
@@ -42,7 +35,6 @@ fn named(what: &str) -> String {
     format!("{}_{what}.wav", time::local_time())
 }
 
-/// The phrase a recording holds, by its name, as [`slug`] spells it.
 pub fn said(name: &str) -> Option<&str> {
     let mut parts = name.trim_end_matches(".wav").split('_').skip(1);
     matches!(parts.next(), Some(OBEYED | SAID))
@@ -50,7 +42,6 @@ pub fn said(name: &str) -> Option<&str> {
         .flatten()
 }
 
-/// A phrase in a file's name: `go-firefox`.
 pub fn slug(phrase: &str) -> String {
     let words: Vec<&str> = phrase
         // The tilde of a nasal vowel, in a phrase written as it sounds, is one more.
@@ -61,7 +52,7 @@ pub fn slug(phrase: &str) -> String {
     words.trim_end_matches('-').to_owned()
 }
 
-/// Creates `dir` if needed, for the user alone: it will hold their speech.
+/// For the user alone: it will hold their speech.
 pub fn create_dir(dir: &Path) -> Result<(), String> {
     DirBuilder::new()
         .recursive(true)
@@ -70,8 +61,7 @@ pub fn create_dir(dir: &Path) -> Result<(), String> {
         .map_err(files::at(dir))
 }
 
-/// Writes 16 kHz mono 16-bit, as [`read`] takes it, for the user alone. Never over
-/// another file: that would lose a recording.
+/// Never over another file: that would lose a recording.
 pub fn write(path: &Path, samples: &[i16]) -> Result<(), String> {
     let file = OpenOptions::new()
         .write(true)
@@ -92,7 +82,6 @@ pub fn write(path: &Path, samples: &[i16]) -> Result<(), String> {
     wav.finalize().map_err(files::at(path))
 }
 
-/// The samples of a WAV file. 16 kHz mono 16-bit only.
 pub fn read(path: &Path) -> Result<Vec<i16>, String> {
     let reader = hound::WavReader::open(path).map_err(files::at(path))?;
     let spec = reader.spec();
@@ -105,11 +94,9 @@ pub fn read(path: &Path) -> Result<Vec<i16>, String> {
         .map_err(files::at(path))
 }
 
-/// Samples of silence that [`between_silences`] adds on each side: a second.
 pub const SILENCE: usize = SAMPLE_RATE as usize;
 
-/// The frames of `samples`, as a microphone would give them: with silence on each
-/// side, for their speech to start and end.
+/// With silence on each side, for their speech to start and end.
 pub fn between_silences(samples: &[i16]) -> Vec<Frame> {
     let silence = vec![0; SILENCE];
     let samples = [&silence, samples, &silence].concat();

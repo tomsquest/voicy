@@ -1,5 +1,3 @@
-//! What the user runs from a terminal.
-
 mod add;
 mod args;
 mod doctor;
@@ -16,10 +14,8 @@ use crate::daemon;
 use crate::sys::files;
 pub use args::{Mode, parse};
 
-/// What `voicy version` prints.
 const VERSION: &str = concat!("voicy ", env!("CARGO_PKG_VERSION"));
 
-/// Does what the command line asks for.
 pub fn run(mode: Mode) -> Result<(), String> {
     let config = Config::default_path();
     match mode {

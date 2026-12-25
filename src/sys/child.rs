@@ -1,14 +1,10 @@
-//! Other programs, run or left running.
-
 use std::os::unix::process::CommandExt as _;
 use std::process::{Command, ExitStatus, Stdio};
 
-/// Runs a command to its end; an error, which names it, unless it succeeds.
 pub fn run(command: &mut Command) -> Result<(), String> {
     wait(command).map_err(|e| format!("{command:?}: {e}"))
 }
 
-/// [`run`], but the error doesn't name the command.
 pub fn wait(command: &mut Command) -> Result<(), String> {
     match command.status() {
         Ok(status) if status.success() => Ok(()),
@@ -25,8 +21,7 @@ fn reason(status: ExitStatus) -> String {
     }
 }
 
-/// Puts a command in its own process group, so that Ctrl+C on voicy spares it.
-/// Only its errors show.
+/// In its own process group: Ctrl+C on voicy spares it.
 pub fn detach(command: &mut Command) -> &mut Command {
     command
         .stdin(Stdio::null())
@@ -34,8 +29,6 @@ pub fn detach(command: &mut Command) -> &mut Command {
         .process_group(0)
 }
 
-/// Starts a command without waiting for it; `failed` is told why if it exits
-/// with an error.
 pub fn spawn(
     command: &mut Command,
     failed: impl FnOnce(&str) + Send + 'static,
@@ -52,8 +45,7 @@ pub fn spawn(
     Ok(())
 }
 
-/// [`spawn`], detached, and without its errors: for the Qt tools, which make
-/// noise there.
+/// Without its errors: the Qt tools make noise there.
 pub fn spawn_quiet(
     command: &mut Command,
     failed: impl FnOnce(&str) + Send + 'static,

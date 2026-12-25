@@ -1,11 +1,7 @@
-//! From a user's voice to the desktop: the real `voicy run`, with a config and
-//! the voice it learnt, hears recordings as its microphone. The voice is a
-//! synthetic one, which `tests/voice.py` has say them.
-//! Only the edges are fake: `pw-record`, and `KWin` and Plasma, on a D-Bus of
-//! the test's own, which tell what voicy asked them for.
-//!
-//! All it needs is in `tests/e2e`: nothing of the machine's own voicy matters.
-//! `just profile` shows where the time goes.
+//! The real `voicy run`, with a config and the voice it learnt, hears recordings as its
+//! microphone. The voice is a synthetic one, which `tests/voice.py` has say them. Only
+//! the edges are fake: `pw-record`, and `KWin` and Plasma, on a D-Bus of the test's
+//! own, which tell what voicy asked them for.
 
 #![allow(
     clippy::used_underscore_binding,
@@ -26,21 +22,18 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-/// The microphone's blocks, in samples: 16 ms of 16 kHz mono.
+/// 16 ms at 16 kHz.
 const BLOCK: usize = 256;
 const BLOCK_TIME: Duration = Duration::from_millis(16);
-/// Blocks of silence after a recording: they end its last speech. A second.
+/// A second: it ends the last speech.
 const SILENCE: usize = 63;
-/// How long voicy sleeps once it is done with what it heard, its actions
-/// included.
+/// Asleep for this long, voicy is done with what it heard, its actions included.
 const DONE: Duration = Duration::from_millis(50);
 
-/// How fast a sound plays.
 #[derive(Clone, Copy, PartialEq)]
 enum Pace {
     /// As fast as voicy takes it: it counts its time in samples.
     Fast,
-    /// As it was recorded.
     Live,
 }
 
@@ -48,7 +41,6 @@ enum Pace {
 fn the_desktop_does_what_the_user_says_and_nothing_else() {
     let setup = Setup::new();
     let mut recordings = setup.recordings();
-    // One take of each phrase, by someone else.
     let others: Vec<_> = (recordings.iter())
         .filter_map(Recording::by_another)
         .take(12)
@@ -139,8 +131,6 @@ fn the_voice_learnt_on_the_microphone_in_use_counts() {
     voicy.stop();
 }
 
-/// Not a test: prints what each step takes, at the speed of speech, with and
-/// without the check of the voice.
 #[test]
 #[ignore = "a profile, for `just profile`"]
 fn profile() {
@@ -182,7 +172,6 @@ fn profile() {
 
 struct Profile {
     name: &'static str,
-    /// What is measured, and its value.
     rows: Vec<(String, String)>,
 }
 
@@ -193,7 +182,6 @@ impl Profile {
         let start = starting.elapsed();
         let at_start = voicy.usage();
         let listening = Instant::now();
-        // Each step's times, of the commands obeyed.
         let mut steps =
             ["response", "silence", "decode", "voiceprint", "notify"].map(|step| (step, vec![]));
         for sound in sounds {
@@ -246,7 +234,6 @@ impl Profile {
     }
 }
 
-/// The median and the worst.
 fn spread(ms: &mut [f64]) -> String {
     ms.sort_by(f64::total_cmp);
     ms.last().map_or("-".into(), |most| {
@@ -254,7 +241,6 @@ fn spread(ms: &mut [f64]) -> String {
     })
 }
 
-/// Whether it is the log of a command obeyed.
 fn obeyed(line: &str) -> bool {
     line.contains(" response=")
 }
@@ -269,17 +255,14 @@ fn parse_steps(line: &str) -> BTreeMap<&str, f64> {
         .collect()
 }
 
-/// A config, and the voice it obeys.
 #[derive(Clone)]
 struct Setup {
     config: Value,
     voices: Value,
-    /// Whether the desktop is Plasma, or another.
     plasma: bool,
 }
 
 impl Setup {
-    /// Those kept with the recordings.
     fn new() -> Self {
         let read = |name| -> Value {
             json5::from_str(&fs::read_to_string(dir().join(name)).unwrap()).unwrap()
@@ -322,7 +305,6 @@ impl Setup {
             .collect()
     }
 
-    /// What the desktop does for a phrase.
     fn actions(&self, phrase: &str) -> Vec<String> {
         let says = |trigger: &Value| trigger.as_str().unwrap().replace(' ', "-") == phrase;
         let command = (self.commands().iter())
@@ -336,7 +318,6 @@ impl Setup {
     }
 }
 
-/// What the desktop does for a command, as [`Did`] tells it.
 fn actions(command: &Value) -> Vec<String> {
     let action = &command["actions"][0];
     let mut did = if let Some(app) = action["switch"].as_str() {
@@ -360,15 +341,12 @@ fn dir() -> PathBuf {
 
 struct Recording {
     name: String,
-    /// What the desktop must do, sorted.
     expected: Vec<String>,
-    /// What it may do besides.
     tolerated: Vec<String>,
     samples: Vec<i16>,
 }
 
 impl Recording {
-    /// What voicy did, and its log, unless it is what it must do.
     fn mistake(&self, mut did: Vec<String>, log: &[String]) -> Option<String> {
         for known in &self.tolerated {
             if let Some(i) = did.iter().position(|what| what == known) {
@@ -379,8 +357,7 @@ impl Recording {
         (did != *expected).then(|| format!("{name}: {did:?}, not {expected:?}\n    {log}"))
     }
 
-    /// The command as another voice would say it, a fourth higher and faster:
-    /// not to obey.
+    /// A fourth higher and faster: not to obey.
     fn by_another(&self) -> Option<Self> {
         let samples = (self.samples.chunks(4))
             .flat_map(|four| four.iter().copied().take(3))
@@ -394,11 +371,9 @@ impl Recording {
     }
 }
 
-/// A running `voicy run`, and its fake surroundings.
 struct Voicy {
     process: Killed,
     _bus: Killed,
-    /// Its microphone.
     sound: File,
     did: Receiver<String>,
     log: Receiver<String>,
@@ -513,7 +488,6 @@ impl Voicy {
         voicy
     }
 
-    /// The log, up to the line that holds `text`.
     fn wait_for(&self, text: &str, time: Duration) -> Vec<String> {
         let mut log = vec![];
         while !log.last().is_some_and(|line: &String| line.contains(text)) {
@@ -525,7 +499,6 @@ impl Voicy {
         log
     }
 
-    /// Plays a sound, then silence. Returns the log.
     fn hear(&mut self, samples: &[i16], pace: Pace) -> Vec<String> {
         let blocks = samples.as_chunks::<BLOCK>().0;
         let started = Instant::now();
@@ -552,8 +525,7 @@ impl Voicy {
         log
     }
 
-    /// Writes a block, at once or not at all as it is under `PIPE_BUF`. The pipe
-    /// may be full for a while, but not for long.
+    /// At once or not at all, as a block is under `PIPE_BUF`.
     fn play(&mut self, block: &[u8]) {
         let late = Instant::now() + Duration::from_secs(10);
         while let Err(e) = self.sound.write_all(block) {
@@ -565,9 +537,8 @@ impl Voicy {
         }
     }
 
-    /// What voicy had the desktop do since the last time, sorted. Its actions
-    /// run aside: if it obeyed, they have a second to come as `expected`, or at
-    /// all.
+    /// Actions run aside: if voicy obeyed, they have a second to come as `expected`, or
+    /// at all.
     fn did(&self, expected: &[String], log: &[String]) -> Vec<String> {
         let late = Instant::now() + Duration::from_secs(1);
         let obeyed = log.iter().any(|line| obeyed(line));
@@ -583,7 +554,7 @@ impl Voicy {
         }
     }
 
-    /// Waits until voicy has slept for `time`: it waits for more sound.
+    /// Asleep, voicy waits for more sound.
     fn wait_asleep(&self, time: Duration) {
         let started = Instant::now();
         let mut awake = started;
@@ -601,7 +572,6 @@ impl Voicy {
         }
     }
 
-    /// CPU ticks, and the counters of /proc's `status` and `io`.
     fn usage(&self) -> BTreeMap<String, f64> {
         let proc =
             |file| fs::read_to_string(format!("/proc/{}/{file}", self.process.0.id())).unwrap();
@@ -620,7 +590,6 @@ impl Voicy {
         usage
     }
 
-    /// Has it quit, and returns its report.
     fn stop(self) -> String {
         let pid = self.process.0.id().to_string();
         assert!(Command::new("kill").arg(pid).status().unwrap().success());
@@ -631,7 +600,6 @@ impl Voicy {
     }
 }
 
-/// A process, killed when dropped.
 struct Killed(Child);
 
 impl Drop for Killed {
@@ -645,7 +613,6 @@ fn lines(output: impl Read) -> impl Iterator<Item = String> {
     BufReader::new(output).lines().map_while(Result::ok)
 }
 
-/// Keeps its stream's name for `pw-dump`, then plays what the test writes.
 const PW_RECORD: &str = r#"for arg; do
     case $arg in
         *voicy.stream*) echo "$arg" | sed 's/.*voicy.stream = "\([^"]*\)".*/\1/' > "$E2E/stream" ;;
@@ -653,7 +620,6 @@ const PW_RECORD: &str = r#"for arg; do
 done
 exec cat "$E2E/sound""#;
 
-/// The stream, linked to the microphone the test names.
 const PW_DUMP: &str = r#"[ -f "$E2E/stream" ] || { echo "[]"; exit; }
 cat <<END
 [{"id": 1, "info": {"props": {"media.class": "Audio/Source", "node.name": "$(cat "$E2E/microphone")"}}},
@@ -662,8 +628,6 @@ cat <<END
   "info": {"output-node-id": 1, "input-node-id": 2}}]
 END"#;
 
-/// `KWin`, Plasma's on-screen display and the notifications, which tell `did`
-/// what they are asked for.
 fn desktop(address: &str, did: &Did, plasma: bool) -> zbus::Connection {
     let scripting = Scripting {
         did: did.clone(),

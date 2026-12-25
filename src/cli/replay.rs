@@ -1,7 +1,3 @@
-//! Replays recordings through voicy, every action off, and counts its mistakes.
-//!
-//! `voicy learn` and `voicy command add` try their settings and phrases this way too.
-
 use std::path::{Path, PathBuf};
 
 use super::terminal;
@@ -16,14 +12,11 @@ use crate::voice::Voices;
 
 pub struct Recording {
     pub name: String,
-    /// The phrase it holds, and its command's index in the config.
     pub expected: Option<(String, usize)>,
-    /// Its sound, the silences added included.
     pub frames: Vec<Frame>,
 }
 
 impl Recording {
-    /// Of command `command`'s `phrase`, just said.
     pub fn said(phrase: &str, command: usize, samples: &[i16]) -> Self {
         Self {
             name: phrase.into(),
@@ -33,13 +26,10 @@ impl Recording {
     }
 }
 
-/// What voicy got wrong in some recordings.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Mistakes {
     pub missed: usize,
-    /// Another command than the one said.
     pub wrong: usize,
-    /// Commands that nobody said.
     pub false_alarms: usize,
 }
 
@@ -48,7 +38,6 @@ impl Mistakes {
         self.missed + self.wrong + self.false_alarms
     }
 
-    /// The mistakes in one recording, given the commands voicy obeyed.
     fn new(expected: Option<usize>, obeyed: &[usize]) -> Self {
         let others = obeyed.iter().filter(|&&i| Some(i) != expected).count();
         match expected {
@@ -87,7 +76,6 @@ impl std::fmt::Display for Mistakes {
     }
 }
 
-/// `voicy replay <dir>`: prints the recordings voicy gets wrong, and the count.
 pub fn run(config: &Path, dir: &Path) -> Result<(), String> {
     let config = Config::load(config)?;
     let recordings = load(dir, &config)?;
@@ -108,7 +96,6 @@ pub fn run(config: &Path, dir: &Path) -> Result<(), String> {
     terminal::print(&format!("{}: {mistakes}\n", describe(&recordings)))
 }
 
-/// How many commands, and how much speech without any.
 pub fn describe(recordings: &[Recording]) -> String {
     let commands = recordings.iter().filter(|r| r.expected.is_some()).count();
     let samples: usize = recordings
@@ -120,7 +107,6 @@ pub fn describe(recordings: &[Recording]) -> String {
     format!("{commands} commands, and {seconds} s without any")
 }
 
-/// Plays `recordings` to `ears`; `each` gets what they heard, and the noises after it.
 pub fn replay<'r>(
     mut ears: Ears,
     recordings: &'r [Recording],
@@ -140,8 +126,6 @@ pub fn replay<'r>(
     all
 }
 
-/// The recordings in `dir`, by name. Those of a phrase the config doesn't have
-/// are left out, with a warning.
 pub fn load(dir: &Path, config: &Config) -> Result<Vec<Recording>, String> {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
         .map_err(files::at(dir))?

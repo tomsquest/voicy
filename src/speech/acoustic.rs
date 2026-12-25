@@ -1,20 +1,20 @@
-//! Vosk's small French network: from the features of a sound to how likely each
-//! part of each phone is, every 30 ms. Its layers look ahead: 140 ms in all.
+//! Vosk's small French network: from the features of a sound to how likely each part of
+//! each phone is, every 30 ms.
 
 use std::collections::VecDeque;
 
 use super::kaldi::{Read, Reader};
-use super::layer::{Affine, Norm, Relu, linear};
+use super::layer::{Affine, BatchNorm, Relu, linear};
 use super::matrix::Matrix;
 use crate::math::add;
 
-/// Features in a frame, and values in an i-vector.
+/// Also the size of an i-vector.
 pub const FEATURES: usize = 40;
 pub type Features = [f32; FEATURES];
 
 /// Frames of 10 ms for one output.
 pub const STEP: usize = 3;
-/// Frames it needs after the one an output is about.
+/// Frames it needs after the one an output is about: 140 ms.
 pub const AHEAD: usize = 14;
 /// Frames that an output depends on, before its own.
 const BEFORE: usize = 27;
@@ -35,26 +35,25 @@ const LOOKS: [(bool, bool); 11] = [
 ];
 /// The first layers run on each frame, the others on one in [`STEP`].
 const ON_EACH: usize = 3;
-/// How much of its input each layer adds to its result.
+/// As the model's wiring says: how much of its input each layer adds to its result.
 const BYPASS: f32 = 0.75;
 
 pub struct Acoustic {
-    deltas: Norm,
+    deltas: BatchNorm,
     first: Relu,
     layers: Vec<(Matrix, Relu)>,
     narrow: Matrix,
     wide: Relu,
-    narrow_again: (Matrix, Norm),
+    narrow_again: (Matrix, BatchNorm),
     output: Affine,
 }
 
-/// What the network remembers of the sound so far.
 #[derive(Clone, Default)]
 pub struct Memory {
     features: VecDeque<Features>,
     /// Each layer's last input, and its narrow form.
     layers: [(Vec<f32>, Vec<f32>); LOOKS.len()],
-    /// Frames taken, those made up before the first included.
+    /// With those made up before the first.
     frames: usize,
 }
 
@@ -64,7 +63,7 @@ impl Acoustic {
         // The names come first in the layers' wiring.
         model.seek("<NumComponents>")?;
         Ok(Self {
-            deltas: Norm::read(model, "delta")?,
+            deltas: BatchNorm::read(model, "delta")?,
             first: Relu::read(model, "tdnn1.affine", "tdnn1.batchnorm")?,
             layers: (2..=12)
                 .map(|i| {
@@ -78,14 +77,13 @@ impl Acoustic {
             wide: Relu::read(model, "prefinal-chain.affine", "prefinal-chain.batchnorm1")?,
             narrow_again: (
                 linear(model, "prefinal-chain.linear", "<Params>")?,
-                Norm::read(model, "prefinal-chain.batchnorm2")?,
+                BatchNorm::read(model, "prefinal-chain.batchnorm2")?,
             ),
             output: Affine::read(model, "output.affine")?,
         })
     }
 
-    /// Takes the next 10 ms, in this `voice`. Returns the scores of the frame
-    /// [`AHEAD`] frames earlier, for one in [`STEP`].
+    /// Returns the scores of the frame [`AHEAD`] frames earlier, for one in [`STEP`].
     pub fn hear(
         &self,
         memory: &mut Memory,

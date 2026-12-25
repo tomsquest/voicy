@@ -1,5 +1,4 @@
-//! `voicy doctor`: checks what voicy needs, and says how to fix what is wrong.
-//! It changes nothing: no download, no config written.
+//! `voicy doctor` changes nothing: no download, no config written.
 
 use std::cell::OnceCell;
 use std::io::IsTerminal as _;
@@ -20,8 +19,7 @@ use crate::speech::{self, Model, Recognizer};
 use crate::sys::check::{self, Finding, Level};
 use crate::sys::{files, plural};
 
-/// How long the microphone is listened to.
-const LISTEN: Duration = Duration::from_secs(1);
+const LISTEN_DURATION: Duration = Duration::from_secs(1);
 
 pub fn run(path: &Path) -> Result<(), String> {
     let mut report = Report::new();
@@ -67,7 +65,6 @@ impl Report {
         self.line(("✗", "31"), what, fix);
     }
 
-    /// What a part of voicy found of itself.
     fn all(&mut self, findings: Vec<Finding>) {
         for Finding { level, what, fix } in findings {
             match level {
@@ -78,7 +75,6 @@ impl Report {
         }
     }
 
-    /// `mark`, in its terminal color.
     fn line(&self, (mark, color): (&str, &str), what: &str, fix: &str) {
         let mark = if self.color {
             format!("\x1b[{color}m{mark}\x1b[0m")
@@ -95,7 +91,6 @@ impl Report {
         }
     }
 
-    /// An error when something is wrong: voicy exits with 1.
     fn end(self) -> Result<(), String> {
         println!();
         let warnings = plural(self.warnings, "warning");
@@ -113,7 +108,6 @@ impl Report {
     }
 }
 
-/// The session bus, if there is one.
 fn desktop(report: &mut Report) -> Option<Connection> {
     let bus = match zbus::block_on(Connection::session()) {
         Ok(bus) => bus,
@@ -130,7 +124,6 @@ fn desktop(report: &mut Report) -> Option<Connection> {
     Some(bus)
 }
 
-/// The model, if it is downloaded and loads.
 fn model(report: &mut Report) -> Option<Arc<Model>> {
     let name = speech::FRENCH.name;
     let cached = speech::FRENCH.cached();
@@ -172,7 +165,6 @@ fn loaded(report: &mut Report) -> Option<Arc<Model>> {
     }
 }
 
-/// The config, or the default one if there is none yet.
 fn config(report: &mut Report, path: &Path, model: Option<&Arc<Model>>, bus: Option<&Connection>) {
     let (shown, text) = if path.exists() {
         let text = std::fs::read_to_string(path).map_err(|e| e.to_string());
@@ -204,7 +196,6 @@ fn config(report: &mut Report, path: &Path, model: Option<&Arc<Model>>, bus: Opt
     report.all(checks::actions(&config));
 }
 
-/// `path`, with `~` for the home directory.
 fn tilde(path: &Path) -> String {
     match path.strip_prefix(files::home()) {
         Ok(rest) if !files::home().as_os_str().is_empty() => format!("~/{}", rest.display()),
@@ -224,7 +215,6 @@ fn phrases(report: &mut Report, config: &Config, model: &Arc<Model>) {
     }
 }
 
-/// The microphone opens, and gives audio.
 fn microphone(report: &mut Report) {
     let missing = check::missing(&microphone::TOOLS);
     if !missing.is_empty() {
@@ -234,7 +224,7 @@ fn microphone(report: &mut Report) {
     let settings = "check it in the sound settings";
     // From the first frame awaited: opening it takes a while.
     let began = OnceCell::new();
-    let stop = || began.get_or_init(Instant::now).elapsed() >= LISTEN;
+    let stop = || began.get_or_init(Instant::now).elapsed() >= LISTEN_DURATION;
     let mut microphone = match Microphone::open(stop) {
         Ok(microphone) => microphone,
         Err(message) => {
@@ -258,7 +248,7 @@ fn microphone(report: &mut Report) {
     }
     if frames == 0 {
         report.problem(
-            &format!("{name}: no audio in {}s", LISTEN.as_secs()),
+            &format!("{name}: no audio in {}s", LISTEN_DURATION.as_secs()),
             settings,
         );
     } else if !sound {
@@ -271,7 +261,6 @@ fn microphone(report: &mut Report) {
     }
 }
 
-/// `bus`: whether there is a session bus, to ask voicy what it does.
 fn service(report: &mut Report, bus: bool) {
     let mut put_back = "voicy install puts voicy back";
     let unit = match service::installed() {
@@ -348,7 +337,7 @@ fn service(report: &mut Report, bus: bool) {
             "waiting: another voicy runs",
             "the service takes over once it quits",
         ),
-        // Restart=on-failure: a voicy that keeps failing waits here, 5 s each time.
+        // Restart=on-failure: a voicy that keeps failing waits here.
         Ok(state) if state == "activating" => {
             report.problem("restarting, after a failure", "see why: voicy logs");
         }
@@ -367,7 +356,6 @@ fn service(report: &mut Report, bus: bool) {
     }
 }
 
-/// What `binary version` prints: "voicy 1.6.0".
 fn version(binary: &Path) -> Result<String, String> {
     let out = Command::new(binary)
         .arg("version")

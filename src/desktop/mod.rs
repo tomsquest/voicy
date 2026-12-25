@@ -1,7 +1,5 @@
-//! Does what the commands ask for on KDE Plasma 6, and shows it.
-//!
-//! Another desktop would change what is in here, and nothing else: voicy only says
-//! which command it heard, and `voicy doctor` prints what [`checks`] finds.
+//! All that depends on KDE Plasma 6 is in here: another desktop would change nothing
+//! else.
 
 mod actions;
 pub mod alerts;
@@ -26,10 +24,7 @@ use kwin::Kwin;
 use notifier::Notifier;
 use switcher::Switcher;
 
-/// The commands of a config, ready to be done. Each is told by its index there.
-/// Once this is dropped, the actions not started yet never are.
 pub struct Desktop {
-    /// None when notifications are off.
     notifier: Option<Notifier>,
     actor: Actor,
 }
@@ -46,22 +41,18 @@ impl Desktop {
         })
     }
 
-    /// Shows what a command does.
     pub fn show(&self, command: usize) {
         if let Some(notifier) = &self.notifier {
             notifier.done(command);
         }
     }
 
-    /// Asks whether it was this command, heard too unsure to do it.
     pub fn show_unsure(&self, command: usize) {
         if let Some(notifier) = &self.notifier {
             notifier.unsure(command);
         }
     }
 
-    /// Does a command, away from this thread. The log tells how it went, and an
-    /// alert what failed.
     pub fn start(&self, command: usize) {
         self.actor.start(command);
     }

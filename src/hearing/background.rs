@@ -1,5 +1,5 @@
-//! The noise that is there all along, as a fan's: tells how loud it is, and takes
-//! it off a speech.
+//! The noise that is there all along, as a fan's: the least power of each bin over the
+//! last blocks, which a Wiener filter takes off a speech.
 
 use std::collections::VecDeque;
 use std::f32::consts::PI;
@@ -7,23 +7,22 @@ use std::f32::consts::PI;
 use crate::math::fourier::{Bins, Fourier, power};
 use crate::sound::{FRAME, Frame};
 
-/// Samples in a window: two frames, each window half over the next.
+/// Two frames, each window half over the next.
 const SIZE: usize = 2 * FRAME;
 const BINS: usize = FRAME + 1;
-/// Under it, 300 Hz, the hum of a room says nothing of how well speech is heard.
-const HUM: usize = 10;
-/// The noise is what never stopped in the last 4 blocks of 400 ms: speech has
-/// gaps that long, a fan has none.
+/// 300 Hz: under it, the hum of a room says nothing of how well speech is heard.
+const HUM_BINS: usize = 10;
+/// 4 blocks of 400 ms: speech has gaps that long, a fan has none.
 const BLOCKS: usize = 4;
 const BLOCK_FRAMES: usize = 25;
 /// The least power of a noise is under its mean.
 const MEAN_OVER_LEAST: f32 = 1.5;
-/// What is left of the noise, in amplitude: -15 dB. With none, speech sounds odd.
-const LEFT: f32 = 0.18;
+/// In amplitude: -15 dB. With no noise left, speech sounds odd.
+const NOISE_LEFT: f32 = 0.18;
 /// How much of a window's speech is guessed from the one before.
 const STEADY: f32 = 0.92;
-/// Speech less than this many times as loud as the noise, 13 dB, is hard to hear.
-const LOUD: f32 = 21.0;
+/// In power: 13 dB. Speech less loud than that over the noise is hard to hear.
+const LOUD_OVER_NOISE: f32 = 21.0;
 
 type Powers = [f32; BINS];
 
@@ -31,11 +30,8 @@ pub struct Background {
     fourier: Fourier,
     window: Vec<f32>,
     before: Frame,
-    /// Of the last windows, smoothed.
     power: Powers,
-    /// The least of it in each of the last blocks.
     least: VecDeque<Powers>,
-    /// Frames in the last block.
     frames: usize,
 }
 
@@ -58,7 +54,6 @@ impl Default for Background {
 }
 
 impl Background {
-    /// Takes the next frame, speech or not.
     pub fn hear(&mut self, frame: &Frame) {
         let window = [self.before, *frame].concat();
         self.before = *frame;
@@ -88,9 +83,8 @@ impl Background {
         }
     }
 
-    /// Whether it is loud next to `speech`.
     pub fn is_loud_behind(&self, speech: &[i16]) -> bool {
-        let above_hum = |powers: Powers| powers[HUM..].iter().sum::<f32>();
+        let above_hum = |powers: Powers| powers[HUM_BINS..].iter().sum::<f32>();
         let windows = speech.as_chunks::<SIZE>().0;
         #[expect(clippy::cast_precision_loss, reason = "a few hundreds")]
         let count = windows.len() as f32;
@@ -98,10 +92,9 @@ impl Background {
             .iter()
             .map(|w| above_hum(powers(&self.bins(w))))
             .sum();
-        speech < LOUD * count * above_hum(self.noise())
+        speech < LOUD_OVER_NOISE * count * above_hum(self.noise())
     }
 
-    /// `speech` without it.
     pub fn taken_off(&self, speech: &[i16]) -> Vec<i16> {
         let noise = self.noise();
         // Each sample is in two windows, the first and the last ones too.
@@ -116,7 +109,7 @@ impl Background {
             for (k, bin) in bins.iter_mut().enumerate().take(BINS) {
                 let ratio = powers[k] / noise[k].max(1.0);
                 let speech = STEADY * before[k] + (1.0 - STEADY) * (ratio - 1.0).max(0.0);
-                let gain = (speech / (1.0 + speech)).max(LEFT);
+                let gain = (speech / (1.0 + speech)).max(NOISE_LEFT);
                 before[k] = gain * gain * ratio;
                 *bin = (bin.0 * gain, bin.1 * gain);
             }
@@ -163,7 +156,6 @@ fn powers(bins: &Bins) -> Powers {
 mod tests {
     use super::*;
 
-    /// A second of hiss, as loud as asked: the same one each time.
     fn hiss(loudness: f32) -> Vec<Frame> {
         let mut seed = 1_u32;
         let mut sample = || {
@@ -175,7 +167,6 @@ mod tests {
             .collect()
     }
 
-    /// A second of a note, in the hiss.
     fn note(hiss: &[Frame]) -> Vec<i16> {
         (hiss.iter().flatten().enumerate())
             .map(|(i, sample)| sample + (3000.0 * (i as f32 * 0.4).sin()) as i16)
@@ -212,7 +203,6 @@ mod tests {
     fn a_noise_is_loud_or_not_next_to_speech() {
         assert!(after(&hiss(3000.0)).is_loud_behind(&note(&hiss(3000.0))));
         assert!(!after(&hiss(300.0)).is_loud_behind(&note(&hiss(300.0))));
-        // Before anything was heard, and with the microphone muted.
         assert!(!after(&[]).is_loud_behind(&note(&hiss(0.0))));
         assert!(!after(&hiss(0.0)).is_loud_behind(&note(&hiss(0.0))));
     }

@@ -1,5 +1,3 @@
-//! What the tray and the signals ask of voicy while it listens, or doesn't.
-
 use std::collections::VecDeque;
 use std::io::IsTerminal as _;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -12,12 +10,10 @@ use signal_hook::iterator::Signals;
 pub enum Request {
     Resume,
     Pause,
-    /// Listens again, with the config read again, if listening.
     Reload,
     Quit,
 }
 
-/// A queue of them, shared by all its copies.
 #[derive(Clone, Default)]
 pub struct Requests(Arc<(Mutex<VecDeque<Request>>, Condvar)>);
 
@@ -28,8 +24,6 @@ impl Requests {
         sent.notify_one();
     }
 
-    /// From now on, Ctrl+C and SIGTERM, systemd's stop, send Quit: the session ends
-    /// cleanly, and the recordings it holds are written. SIGHUP sends Reload.
     pub fn take_signals(&self) -> Result<(), String> {
         let mut signals = vec![SIGINT, SIGTERM];
         // From a terminal, SIGHUP means the terminal closed: voicy quits with it.
@@ -51,20 +45,17 @@ impl Requests {
         Ok(())
     }
 
-    /// Whether one waits that ends the listening session: any but Resume.
     pub fn interrupting(&self) -> bool {
         lock(&self.0.0)
             .iter()
             .any(|request| !matches!(request, Request::Resume))
     }
 
-    /// Takes those sent. Whether voicy listens after them, given whether it did
-    /// before; None to quit.
+    /// Whether voicy then listens; None to quit.
     pub fn take(&self, listening: bool) -> Option<bool> {
         after(listening, lock(&self.0.0).drain(..))
     }
 
-    /// [`Self::take`], once there is one.
     pub fn wait(&self, listening: bool) -> Option<bool> {
         let (queue, sent) = &*self.0;
         let mut queue = sent

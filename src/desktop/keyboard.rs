@@ -1,5 +1,4 @@
-//! A virtual keyboard, to press keys in the window in front: Wayland lets no
-//! app send keys to another, but the kernel's uinput makes a keyboard of any.
+//! Through the kernel's uinput: Wayland lets no app send keys to another.
 
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -12,14 +11,12 @@ use input_linux::{
 
 use crate::config::chord::{Chord, LAST_KEY};
 
-/// How long `KWin` takes, at most, to see a new keyboard.
+/// `KWin` takes this long, at most, to see a new keyboard.
 const PLUG_IN: Duration = Duration::from_millis(500);
-/// Between two key events: some apps drop faster ones.
-const BETWEEN: Duration = Duration::from_millis(8);
-/// How long the last key of a chord is held.
-const HOLD: Duration = Duration::from_millis(16);
+/// Some apps drop faster ones.
+const BETWEEN_KEYS: Duration = Duration::from_millis(8);
+const LAST_KEY_HOLD: Duration = Duration::from_millis(16);
 
-/// Unplugged when dropped.
 pub struct Keyboard {
     /// Locked for a whole chord: two would mix their modifiers.
     device: Mutex<UInputHandle<File>>,
@@ -43,16 +40,16 @@ impl Keyboard {
         let device = self.device.lock().unwrap_or_else(PoisonError::into_inner);
         let pressed = chord.keys().iter().enumerate().try_for_each(|(i, &key)| {
             if i > 0 {
-                std::thread::sleep(BETWEEN);
+                std::thread::sleep(BETWEEN_KEYS);
             }
             send(&device, key, KeyState::PRESSED)
         });
-        std::thread::sleep(HOLD);
+        std::thread::sleep(LAST_KEY_HOLD);
         // All of them, even after an error: a key left down would repeat.
         let mut released = Ok(());
         for &key in chord.keys().iter().rev() {
             released = released.and(send(&device, key, KeyState::RELEASED));
-            std::thread::sleep(BETWEEN);
+            std::thread::sleep(BETWEEN_KEYS);
         }
         pressed.and(released).map_err(|e| format!("uinput: {e}"))
     }
@@ -68,7 +65,6 @@ impl Drop for Keyboard {
     }
 }
 
-/// An error if this user may not press keys.
 pub fn open() -> io::Result<File> {
     OpenOptions::new().write(true).open("/dev/uinput")
 }

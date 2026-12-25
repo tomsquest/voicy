@@ -43,7 +43,6 @@ fn main() {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    /// Each module, and those it may use.
     const LAYERS: [(&str, &[&str]); 12] = [
         ("sys", &[]),
         ("math", &[]),
@@ -73,7 +72,6 @@ mod tests {
         ),
     ];
 
-    /// The files of a module: `<module>.rs`, or its directory's.
     fn files(module: &str) -> Vec<PathBuf> {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         match std::fs::read_dir(src.join(module)) {

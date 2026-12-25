@@ -1,8 +1,5 @@
-//! voicy's systemd user service, started with the graphical session: installs
-//! it, from a downloaded binary, and controls it. Nothing needs root.
-//!
-//! The Debian package brings a service of its own, for all users. One that
-//! `voicy install` wrote, in the home directory, takes its place.
+//! The Debian package brings a service of its own, for all users. One that `voicy
+//! install` wrote, in the home directory, takes its place.
 
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
@@ -22,7 +19,6 @@ const SERVICE: &str = "voicy.service";
 const MASKED: &str = "masked: `voicy install` enables it again";
 const NOT_INSTALLED: &str = "its service isn't installed: run `voicy install` first";
 
-/// The package's service, and the voicy it runs.
 const PACKAGED_UNIT: &str = "/usr/lib/systemd/user/voicy.service";
 const PACKAGED_BIN: &str = "/usr/bin/voicy";
 
@@ -39,14 +35,12 @@ fn unit(bin: &Path) -> String {
         .replace(LOGIN_SCREEN, "")
 }
 
-/// What `voicy install` writes, in the home directory.
 struct Paths {
     bin: PathBuf,
     unit: PathBuf,
 }
 
 impl Paths {
-    /// Those that exist, and hide the package's.
     fn files(self) -> Vec<PathBuf> {
         [self.unit, self.bin]
             .into_iter()
@@ -57,15 +51,11 @@ impl Paths {
     }
 }
 
-/// The service systemd finds, the home directory's first.
 #[derive(Debug, PartialEq)]
 pub enum Installed {
     Missing,
-    /// Disabled by `systemctl --user mask`.
     Masked,
-    /// Written by `voicy install`: its unit.
     Home(String),
-    /// The package's, for all users: its unit.
     Packaged(String),
 }
 
@@ -93,8 +83,6 @@ fn masked(unit: &Path) -> bool {
     std::fs::read_link(unit).is_ok_and(|target| target == Path::new("/dev/null"))
 }
 
-/// What `voicy install` wrote in the home directory, which hides the package's
-/// voicy; nothing without the package.
 pub fn hiding_package() -> Result<Vec<PathBuf>, String> {
     Ok(if packaged() {
         paths()?.files()
@@ -113,8 +101,6 @@ fn paths() -> Result<Paths, String> {
     })
 }
 
-/// Copies voicy into place and installs its service, once confirmed (or with
-/// `yes`). The package's voicy has its own take over instead.
 pub fn install(yes: bool) -> Result<(), String> {
     let paths = paths()?;
     let current = std::env::current_exe().map_err(|e| format!("this binary's path: {e}"))?;
@@ -160,7 +146,6 @@ const RUNNING: &str = "voicy is running: look for its icon in the tray.
 If another voicy was already running, quit it: this one then takes over.
 Logs: voicy logs";
 
-/// Removes what hides the package's voicy, and starts its service.
 fn use_package(yes: bool, paths: Paths) -> Result<(), String> {
     let replaced = matches!(installed()?, Installed::Home(_));
     let hiding = paths.files();
@@ -190,7 +175,6 @@ fn use_package(yes: bool, paths: Paths) -> Result<(), String> {
     Ok(())
 }
 
-/// Removes the service, once confirmed (or with `yes`).
 pub fn uninstall(yes: bool) -> Result<(), String> {
     let paths = paths()?;
     let packaged = packaged();
@@ -234,7 +218,6 @@ fn remove(path: &Path) -> Result<(), String> {
     std::fs::remove_file(path).map_err(files::at(path))
 }
 
-/// `default` is what Enter answers.
 fn confirmed(yes: bool, default: bool) -> Result<bool, String> {
     let confirmed = yes || terminal::ask("Go on?", default)?;
     if !confirmed {
@@ -287,7 +270,6 @@ fn check_installed() -> Result<(), String> {
     }
 }
 
-/// Whether voicy runs, as the service or not, and with which config.
 pub fn status(config: &Path) -> Result<(), String> {
     let voicy = instance::state()?;
     let service = match installed()? {
@@ -303,8 +285,8 @@ pub fn status(config: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The voicy a unit runs; None for an older voicy's unit: until 1.5, it called
-/// voicy without `run`, which now prints the help.
+/// None for a unit from before 1.5: it called voicy without `run`, which now prints the
+/// help.
 pub fn binary(unit: &str) -> Option<PathBuf> {
     unit.lines()
         .find_map(|line| line.strip_prefix("ExecStart="))
@@ -316,7 +298,6 @@ pub fn enabled() -> bool {
     systemctl(&["--quiet", "is-enabled", SERVICE]).is_ok()
 }
 
-/// The service's state, in systemd's words: active, inactive, failed...
 pub fn state() -> Result<String, String> {
     let output = systemctl_command(&["is-active", SERVICE])
         .output()
@@ -324,7 +305,6 @@ pub fn state() -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-/// Follows the service's log, in place of this process: only returns an error.
 pub fn logs() -> Result<(), String> {
     check_installed()?;
     let error = Command::new("journalctl")
@@ -333,8 +313,7 @@ pub fn logs() -> Result<(), String> {
     Err(format!("journalctl: {error}"))
 }
 
-/// Has the service, if it runs, read the config again, and says so. A unit
-/// without `ExecReload` (older voicy) restarts instead.
+/// A unit without `ExecReload` (older voicy) restarts instead.
 pub fn reload() -> Result<(), String> {
     if active() {
         systemctl(&["try-reload-or-restart", SERVICE])?;
@@ -352,15 +331,13 @@ fn active() -> bool {
     systemctl(&["--quiet", "is-active", SERVICE]).is_ok()
 }
 
-/// voicy's service, stopped until this is dropped. Meanwhile, a signal doesn't
-/// end this process, which must start it again: see [`Suspended::interrupted`].
+/// Meanwhile, a signal doesn't end this process, which must start the service again.
 pub struct Suspended {
     was_active: bool,
     interrupted: Arc<AtomicBool>,
     over: Arc<AtomicBool>,
 }
 
-/// Stops the service, if it runs.
 pub fn suspend() -> Result<Suspended, String> {
     let interrupted = Arc::new(AtomicBool::new(false));
     let over = Arc::new(AtomicBool::new(false));
@@ -383,7 +360,6 @@ pub fn suspend() -> Result<Suspended, String> {
 }
 
 impl Suspended {
-    /// Whether a signal asked this process to end.
     pub fn interrupted(&self) -> bool {
         self.interrupted.load(Ordering::SeqCst)
     }
@@ -409,8 +385,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// Copies the binary into place, through a temporary file: the old one may
-/// be running.
+/// Through a temporary file: the old one may be running.
 fn copy_binary(from: &Path, to: &Path) -> Result<(), String> {
     files::create_parent(to)?;
     let temp = to.with_extension("new");

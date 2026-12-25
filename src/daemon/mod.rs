@@ -1,7 +1,3 @@
-//! `voicy run`: listens, does what it hears, and pauses, resumes and quits when asked.
-//!
-//! This is where the ears meet the desktop: neither knows the other.
-
 pub mod instance;
 pub mod journal;
 pub mod paused;
@@ -18,8 +14,6 @@ use instance::Instance;
 use paused::Paused;
 use requests::Requests;
 
-/// Listens until Quit, Ctrl+C or SIGTERM. SIGHUP reads the config again.
-/// Without the tray, voicy exits when listening ends on its own.
 pub fn run(config: &Path) -> Result<(), String> {
     usage::single_heap();
     // First: another voicy may be running, and this one must then do nothing.
@@ -37,8 +31,8 @@ pub fn run(config: &Path) -> Result<(), String> {
         }
     };
 
-    // What Resume and Pause asked for last. A session that ends on its own (a
-    // wrong config) leaves it, so that Reload starts it again.
+    // A session that ends on its own (a wrong config) leaves it, so that Reload starts
+    // it again.
     let mut listening = starts_listening(tray.is_some(), Paused::file().get());
     if !listening {
         eprintln!("starting paused, as it was left: Resume, in the tray, has it listen");
@@ -55,12 +49,11 @@ pub fn run(config: &Path) -> Result<(), String> {
             usage::release_memory();
             show(false);
             if tray.is_none() && !requests.interrupting() {
-                // An error, for systemd to restart voicy. Not notified: it
-                // would be again at each restart, every 5 s.
+                // For systemd to restart voicy. Not notified: it would be again at each
+                // restart.
                 return listened;
             }
             match listened {
-                // Asked to pause meanwhile: the user knows.
                 Err(message) if requests.interrupting() => {
                     eprintln!("stopping, as asked ({message})");
                 }

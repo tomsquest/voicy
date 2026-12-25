@@ -1,11 +1,8 @@
-//! Changes the user's config, their comments and layout kept.
-
 use std::path::Path;
 
 use crate::config::{Config, jsonc};
 use crate::sys::files;
 
-/// Sets the general `min_confidence` of the config at `path`.
 pub fn set_min_confidence(path: &Path, min_confidence: f64) -> Result<(), String> {
     let value = format!("{min_confidence:?}");
     change(path, |text| {
@@ -19,8 +16,6 @@ pub fn set_min_confidence(path: &Path, min_confidence: f64) -> Result<(), String
     })
 }
 
-/// Adds `command`, written as the config does, after the others of the config at
-/// `path`.
 pub fn add_command(path: &Path, command: &str) -> Result<(), String> {
     change(path, |text| {
         with_command(text, command).ok_or_else(|| {
@@ -38,7 +33,6 @@ fn change(path: &Path, changed: impl FnOnce(&str) -> Result<String, String>) -> 
     files::write(path, &changed(&text)?)
 }
 
-/// `config` with one more command, if that makes a right one.
 fn with_command(config: &str, command: &str) -> Option<String> {
     let count = |text: &str| Config::parse(text).ok().map(|config| config.commands.len());
     let new = jsonc::push(config, "commands", command)?;

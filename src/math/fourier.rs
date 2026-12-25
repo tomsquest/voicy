@@ -1,24 +1,20 @@
-//! The Fourier transform, of a power of two samples.
+//! For a power of two samples.
 
 use std::f32::consts::PI;
 
 /// Real and imaginary parts.
 pub type Bins = Vec<(f32, f32)>;
 
-/// How loud a bin is.
 pub fn power((re, im): (f32, f32)) -> f32 {
     re * re + im * im
 }
 
-/// Bins heard as one, each by its weight.
 pub struct Band {
     first: usize,
-    /// From the first bin with any.
     weights: Vec<f32>,
 }
 
 impl Band {
-    /// From the weight of each bin.
     pub fn new(weights: impl Iterator<Item = f32>) -> Self {
         let mut weights = weights
             .enumerate()
@@ -30,7 +26,6 @@ impl Band {
         }
     }
 
-    /// Its power in a spectrum, where that of each bin is at least `least`.
     pub fn power(&self, bins: &Bins, least: f32) -> f32 {
         (self.weights.iter().zip(&bins[self.first..]))
             .map(|(weight, &bin)| weight * power(bin).max(least))
@@ -40,7 +35,6 @@ impl Band {
 
 pub struct Fourier {
     size: usize,
-    /// The first half turn, clockwise.
     twiddles: Bins,
 }
 
@@ -54,7 +48,6 @@ impl Fourier {
         Self { size, twiddles }
     }
 
-    /// The bins of `samples`, zeros after them.
     pub fn bins(&self, samples: impl Iterator<Item = f32>) -> Bins {
         let mut bins: Bins = samples.map(|sample| (sample, 0.0)).collect();
         bins.resize(self.size, (0.0, 0.0));
@@ -62,7 +55,7 @@ impl Fourier {
         bins
     }
 
-    /// The samples that have the first half of `bins`, and the one in the middle.
+    /// The inverse, from the first half of `bins`, and the one in the middle.
     #[expect(clippy::cast_precision_loss, reason = "small integers")]
     pub fn samples(&self, mut bins: Bins) -> impl Iterator<Item = f32> {
         // Backwards is forwards, of the conjugate.

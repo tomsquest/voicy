@@ -1,5 +1,5 @@
-//! The layers of a network that sees a sound as an image: bands of channels,
-//! each a row of values over time.
+//! The layers of a network that sees a sound as an image: bands of channels, each a row
+//! of values over time.
 
 use crate::math::{add, dot};
 
@@ -8,10 +8,8 @@ const WIDE: usize = 24;
 /// Rows computed at once.
 const TALL: usize = 4;
 
-/// The most times made into one.
-pub const TIMES: usize = 4;
+pub const MAX_STRIDE: usize = 4;
 
-/// Rows of values over time.
 pub struct Rows {
     pub width: usize,
     pub values: Vec<f32>,
@@ -37,7 +35,6 @@ impl Rows {
         add(&mut self.values, 1.0, &other.values);
     }
 
-    /// Each value `times` times in a row.
     pub fn repeated(self, times: usize) -> Self {
         if times == 1 {
             return self;
@@ -53,7 +50,6 @@ impl Rows {
     }
 }
 
-/// `x * scale + shift`, for each row of a band.
 pub struct Scale {
     pub scales: Vec<f32>,
     pub shifts: Vec<f32>,
@@ -64,8 +60,7 @@ impl Scale {
         self.apply_to(x, |x| x);
     }
 
-    /// Without the negative values, first.
-    pub fn apply_to_positives(&self, x: &mut Rows) {
+    pub fn apply_after_relu(&self, x: &mut Rows) {
         self.apply_to(x, |x| x.max(0.0));
     }
 
@@ -78,7 +73,7 @@ impl Scale {
         }
     }
 
-    /// Into the layer before, whose results it scales.
+    /// Into the layer before, to compute both at once.
     pub fn fold(&self, weights: &mut [f32], biases: &mut [f32]) {
         let from = weights.len() / biases.len();
         let scales = self.scales.iter().zip(&self.shifts);
@@ -93,17 +88,14 @@ impl Scale {
     }
 }
 
-/// Each value of a band, from all the values at its time.
-pub struct Mix {
+pub struct Linear {
     /// For each `TALL` rows made, and each row of the band.
     weights: Vec<[f32; TALL]>,
     biases: Vec<f32>,
-    /// Rows in a band.
     from: usize,
 }
 
-impl Mix {
-    /// `weights` are rows of `from`, a row for each of `biases`.
+impl Linear {
     pub fn new(from: usize, weights: &[f32], biases: Vec<f32>) -> Self {
         let weights = weights
             .chunks_exact(TALL * from)
@@ -161,8 +153,7 @@ impl Mix {
     }
 }
 
-/// `biases`, plus `x` weighed: for the compiler to keep the sums in registers, each
-/// row has its own variable.
+/// Each row has its own variable, for the compiler to keep the sums in registers.
 #[inline(always)]
 #[expect(clippy::inline_always, reason = "for the callers' instructions")]
 fn sums<const FMA: bool>(
@@ -188,7 +179,6 @@ fn sums<const FMA: bool>(
     [row1, row2, row3, row4]
 }
 
-/// `sum + a * b`
 #[inline(always)]
 #[expect(clippy::inline_always, reason = "for the callers' instructions")]
 fn plus<const FMA: bool>(sum: f32, a: f32, b: f32) -> f32 {
@@ -198,9 +188,7 @@ fn plus<const FMA: bool>(sum: f32, a: f32, b: f32) -> f32 {
 /// Times looked at together: the network looks at a multiple of these, less one.
 const TAPS: usize = 4;
 
-/// Each value, from those near it in its own channel: in the bands around its own,
-/// and at the times around.
-pub struct Near {
+pub struct DepthwiseConv {
     /// For each channel, band, and `TAPS` times.
     weights: Vec<[f32; TAPS]>,
     biases: Vec<f32>,
@@ -208,8 +196,7 @@ pub struct Near {
     times: usize,
 }
 
-impl Near {
-    /// `weights` are for each of `biases`, each of `bands`, and each time.
+impl DepthwiseConv {
     pub fn new(bands: usize, weights: &[f32], biases: Vec<f32>) -> Self {
         let times = weights.len() / biases.len() / bands;
         let weights = weights
@@ -247,7 +234,7 @@ impl Near {
         let channels = self.biases.len();
         let bands = x.values.len() / width / channels;
         let mut y = Rows::zeros(bands * channels, width);
-        // The channel, zeros around it.
+        // Zeros around it.
         let padded = width + self.times.next_multiple_of(TAPS);
         let mut channel = vec![0.0; (bands + self.bands - 1) * padded];
         let each = self.times.div_ceil(TAPS);
@@ -280,24 +267,21 @@ impl Near {
     }
 }
 
-/// Fewer bands, and times, of more channels: each made from one channel.
-pub struct Shrink {
+pub struct StridedConv {
     /// For each channel made, band and time.
     pub weights: Vec<f32>,
     pub biases: Vec<f32>,
-    /// Channels in a band.
     pub from: usize,
-    /// Bands made into one.
     pub bands: usize,
 }
 
-impl Shrink {
+impl StridedConv {
     pub fn apply(&self, x: &Rows) -> Rows {
         // A loop for each, far faster.
         match self.weights.len() / self.biases.len() / self.bands {
             1 => self.over::<1>(x),
             2 => self.over::<2>(x),
-            _ => self.over::<TIMES>(x),
+            _ => self.over::<MAX_STRIDE>(x),
         }
     }
 
@@ -323,11 +307,9 @@ impl Shrink {
     }
 }
 
-/// Has the values of a band average 0 at each time, and vary by 1; then scales
-/// them.
-pub struct Even(pub Scale);
+pub struct LayerNorm(pub Scale);
 
-impl Even {
+impl LayerNorm {
     pub fn apply(&self, x: &mut Rows) {
         let channels = self.0.scales.len();
         #[expect(clippy::cast_precision_loss, reason = "at most 48")]
@@ -356,8 +338,7 @@ impl Even {
     }
 }
 
-/// Their shares of 1, from their logarithms.
-pub fn shares(logs: &mut [f32]) {
+pub fn softmax(logs: &mut [f32]) {
     let most = logs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     for x in &mut *logs {
         *x = (*x - most).exp();
@@ -385,7 +366,6 @@ mod tests {
         }
     }
 
-    /// 2 bands of 4 channels.
     const WIDTH: usize = WIDE + 7;
     fn image() -> Rows {
         Rows {
@@ -397,7 +377,7 @@ mod tests {
     #[test]
     fn a_mix_weighs_the_channels_of_each_band() {
         let (x, weights) = (image(), waves(4 * 8));
-        let mix = Mix::new(4, &weights, waves(8));
+        let mix = Linear::new(4, &weights, waves(8));
         let expected = |row: usize, time: usize| {
             let (band, made) = (row / 8, row % 8);
             let from =
@@ -411,7 +391,7 @@ mod tests {
     #[test]
     fn near_weighs_the_bands_and_times_around() {
         let (x, weights) = (image(), waves(4 * 3 * 7));
-        let near = Near::new(3, &weights, waves(4));
+        let near = DepthwiseConv::new(3, &weights, waves(4));
         let expected = |row: usize, time: usize| {
             let (band, channel) = (row / 4, row % 4);
             let mut sum = waves(4)[channel];
