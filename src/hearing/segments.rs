@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use crate::sound::{FRAME, FRAME_DURATION, Frame};
 
+/// Under it, a frame also counts as quiet, for a pause.
 const START_PROBABILITY: f32 = 0.5;
 /// Speech fades slowly, about 100 ms from [`START_PROBABILITY`] to this.
 const END_PROBABILITY: f32 = 0.35;
@@ -21,7 +22,7 @@ const LONGEST_COMMAND_FRAMES: u32 = 188;
 /// 300 ms, as 200 ms lost the start of "passe sur".
 const PREROLL_FRAMES: usize = 19;
 const MAX_SEGMENT_FRAMES: u32 = 1875; // 30 s
-pub const LONGEST_SEGMENT_FRAMES: usize =
+pub const LONGEST_COMMAND_SEGMENT_FRAMES: usize =
     PREROLL_FRAMES + (LONGEST_COMMAND_FRAMES + END_SILENCE_FRAMES) as usize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -74,7 +74,7 @@ fn ears(config: &Config, alerts: &Alerts) -> Result<Ears, String> {
         // Rather any voice than none: voicy must listen.
         Err(message) => alerts.any_voice(&message),
     }
-    // What only loading took: half of it.
+    // Half of the memory, which only loading needed.
     usage::release_memory();
     eprintln!(
         "voicy {}: {}, loaded in {:.1} s",

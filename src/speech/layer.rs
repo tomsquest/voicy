@@ -43,7 +43,7 @@ impl Affine {
     }
 }
 
-/// Normalized last.
+/// Affine, then `ReLU`, then batch norm.
 pub struct Relu {
     affine: Affine,
     norm: BatchNorm,

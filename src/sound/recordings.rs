@@ -96,7 +96,7 @@ pub fn read(path: &Path) -> Result<Vec<i16>, String> {
 
 pub const SILENCE: usize = SAMPLE_RATE as usize;
 
-/// With silence on each side, for their speech to start and end.
+/// A speech is only heard to start and end between silences.
 pub fn between_silences(samples: &[i16]) -> Vec<Frame> {
     let silence = vec![0; SILENCE];
     let samples = [&silence, samples, &silence].concat();

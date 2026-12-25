@@ -103,7 +103,7 @@ fn another_desktop_than_plasma_gets_a_notification() {
 #[test]
 fn the_voice_learnt_on_the_microphone_in_use_counts() {
     let mut setup = Setup::new();
-    // On the earbuds, the opposite of the user's: nobody's.
+    // The opposite of the user's print: nobody's voice.
     let mut nobody = setup.voices[0].clone();
     nobody["microphone"] = "earbuds".into();
     for value in nobody["print"].as_array_mut().unwrap() {
@@ -119,7 +119,7 @@ fn the_voice_learnt_on_the_microphone_in_use_counts() {
     assert!(log.iter().any(|line| obeyed(line)), "{log:?}");
 
     fs::write(voicy.dir.join("microphone"), "earbuds").unwrap();
-    // It looks every 3 s, and hears it at the next sound.
+    // voicy only tells it at the next sound.
     let late = Instant::now() + Duration::from_secs(20);
     let changed = |line: &String| line.contains("the microphone changed");
     while !voicy.hear(&[], Pace::Live).iter().any(changed) {

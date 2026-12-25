@@ -32,7 +32,9 @@ pub const FRENCH: Download = Download {
 };
 
 const MIN_PHRASE_CONFIDENCE: f32 = 0.3;
-/// In nats, over the second best command.
+// The margins are of likelihood, in nats.
+
+/// Over the second best command.
 const COMMAND_MARGIN: f32 = 2.0;
 /// Over a longer command that may be being said: "kit code" is nearly the start of "kit
 /// copilote".

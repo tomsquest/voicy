@@ -53,7 +53,7 @@ pub struct Memory {
     features: VecDeque<Features>,
     /// Each layer's last input, and its narrow form.
     layers: [(Vec<f32>, Vec<f32>); LOOKS.len()],
-    /// With those made up before the first.
+    /// With the [`BEFORE`] ones made up before the first.
     frames: usize,
 }
 
@@ -123,7 +123,7 @@ impl Acoustic {
             }
             x = self.layer(i, x, &mut memory.layers[i]);
         }
-        // About a frame made up. What follows remembers nothing.
+        // This output is about a made up frame, and the layers below have no memory to feed.
         if memory.frames <= BEFORE + AHEAD {
             return None;
         }

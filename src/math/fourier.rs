@@ -1,5 +1,3 @@
-//! For a power of two samples.
-
 use std::f32::consts::PI;
 
 /// Real and imaginary parts.
@@ -40,6 +38,7 @@ pub struct Fourier {
 
 impl Fourier {
     #[expect(clippy::cast_precision_loss, reason = "small integers")]
+    /// `size` is a power of two.
     pub fn new(size: usize) -> Self {
         let turn = |i: usize| 2.0 * PI * i as f32 / size as f32;
         let twiddles = (0..size / 2)

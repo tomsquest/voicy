@@ -21,10 +21,8 @@ pub type Phone = u8;
 pub const PHONES: usize = 154;
 pub const SILENCE: Phone = 1;
 const NOISE: Phone = 10;
-/// The phones up to this one are no sound of a word.
-const NO_SOUND: Phone = 10;
+const LAST_NO_SOUND: Phone = 10;
 
-/// Sounds often said one for the other.
 const ALIKE: [&[&str]; 4] = [&["o", "ɔ"], &["e", "ɛ"], &["ø", "œ", "ə"], &["ɛ̃", "œ̃"]];
 
 /// In nats: a word in a million. Rarer ones are never said.
@@ -66,20 +64,20 @@ pub fn placed(sounds: &[Sound]) -> impl Iterator<Item = Phone> {
             _ if i == last => 1,
             _ => 2,
         };
-        NO_SOUND + 1 + 4 * sound + place
+        LAST_NO_SOUND + 1 + 4 * sound + place
     })
 }
 
 pub fn sound(phone: Phone) -> Option<Sound> {
-    Some(phone.checked_sub(NO_SOUND + 1)? / 4)
+    Some(phone.checked_sub(LAST_NO_SOUND + 1)? / 4)
 }
 
 pub fn starts_word(phone: Phone) -> bool {
-    phone <= NO_SOUND || matches!((phone - NO_SOUND - 1) % 4, 0 | 3)
+    phone <= LAST_NO_SOUND || matches!((phone - LAST_NO_SOUND - 1) % 4, 0 | 3)
 }
 
 pub fn ends_word(phone: Phone) -> bool {
-    phone <= NO_SOUND || matches!((phone - NO_SOUND - 1) % 4, 1 | 3)
+    phone <= LAST_NO_SOUND || matches!((phone - LAST_NO_SOUND - 1) % 4, 1 | 3)
 }
 
 fn pair(last: Phone, phone: Phone) -> usize {
@@ -117,7 +115,6 @@ struct Graph {
 }
 
 struct Step {
-    /// None for a step without sound.
     phone: Option<(Phone, Scores)>,
     word: usize,
     to: usize,
@@ -209,7 +206,7 @@ impl Graph {
                 if word != 0 && last.is_some_and(ends_word) {
                     let length = phones.len();
                     phones.extend(phone);
-                    if phones[0] > NO_SOUND {
+                    if phones[0] > LAST_NO_SOUND {
                         each(word, &phones);
                     }
                     phones.truncate(length);
@@ -324,7 +321,7 @@ impl Lexicon {
     /// At another place in a word, if the graph doesn't have them there.
     pub fn scores(&self, last: Phone, phone: Phone) -> Option<Scores> {
         let anywhere = |phone: Phone| {
-            let any = sound(phone).map(|sound| NO_SOUND + 1 + 4 * sound);
+            let any = sound(phone).map(|sound| LAST_NO_SOUND + 1 + 4 * sound);
             std::iter::once(phone).chain(any.into_iter().flat_map(|first| first..first + 4))
         };
         (anywhere(phone))
@@ -345,18 +342,18 @@ impl Lexicon {
 
 fn costs(pairs: &[f32]) -> Vec<f32> {
     let mut costs = vec![f32::INFINITY; pairs.len()];
-    let starts: f32 = (phones().filter(|&p| p > NO_SOUND && starts_word(p)))
+    let starts: f32 = (phones().filter(|&p| p > LAST_NO_SOUND && starts_word(p)))
         .map(|p| pairs[pair(0, p)])
         .sum();
     for last in phones() {
-        let nexts = || phones().filter(|&p| p > NO_SOUND && !starts_word(p));
+        let nexts = || phones().filter(|&p| p > LAST_NO_SOUND && !starts_word(p));
         let sum: f32 = nexts().map(|p| pairs[pair(last, p)]).sum();
         for phone in phones() {
             let likely = if !ends_word(last) {
                 pairs[pair(last, phone)] / sum
             } else if phone == SILENCE {
                 SILENCE_PROBABILITY
-            } else if phone <= NO_SOUND {
+            } else if phone <= LAST_NO_SOUND {
                 NOISE_PROBABILITY
             } else {
                 WORD_PROBABILITY * pairs[pair(0, phone)] / starts

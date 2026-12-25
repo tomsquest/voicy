@@ -137,9 +137,8 @@ impl<'a> Reader<'a> {
             .collect()
     }
 
-    /// By word number: the opposite of a logarithm, infinite for a number that is no
-    /// word's. After the symbols of a language model in `OpenFst`'s n-gram format,
-    /// whose first context is the empty one.
+    /// By word number, infinite for a number that is no word's. To call after
+    /// [`Self::symbols`]: `OpenFst`'s n-gram format puts the empty context first.
     pub fn unlikeliness(&mut self) -> Read<Vec<f32>> {
         let [contexts, words, finals] = [self.long_size()?, self.long_size()?, self.long_size()?];
         let bits = |count: usize| count.div_ceil(64) * 8;

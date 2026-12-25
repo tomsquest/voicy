@@ -60,7 +60,7 @@ impl Scale {
         self.apply_to(x, |x| x);
     }
 
-    pub fn apply_after_relu(&self, x: &mut Rows) {
+    pub fn relu_then_apply(&self, x: &mut Rows) {
         self.apply_to(x, |x| x.max(0.0));
     }
 
@@ -234,7 +234,6 @@ impl DepthwiseConv {
         let channels = self.biases.len();
         let bands = x.values.len() / width / channels;
         let mut y = Rows::zeros(bands * channels, width);
-        // Zeros around it.
         let padded = width + self.times.next_multiple_of(TAPS);
         let mut channel = vec![0.0; (bands + self.bands - 1) * padded];
         let each = self.times.div_ceil(TAPS);
@@ -267,6 +266,7 @@ impl DepthwiseConv {
     }
 }
 
+/// Depthwise too: each channel is made from a single one.
 pub struct StridedConv {
     /// For each channel made, band and time.
     pub weights: Vec<f32>,
@@ -375,23 +375,23 @@ mod tests {
     }
 
     #[test]
-    fn a_mix_weighs_the_channels_of_each_band() {
+    fn linear_weighs_the_channels_of_each_band() {
         let (x, weights) = (image(), waves(4 * 8));
-        let mix = Linear::new(4, &weights, waves(8));
+        let linear = Linear::new(4, &weights, waves(8));
         let expected = |row: usize, time: usize| {
             let (band, made) = (row / 8, row % 8);
             let from =
                 (0..4).map(|i| weights[made * 4 + i] * x.values[(band * 4 + i) * WIDTH + time]);
             from.sum::<f32>() + waves(8)[made]
         };
-        assert_near(&mix.apply(&x), expected);
-        assert_near(&mix.apply_any::<false>(&x), expected);
+        assert_near(&linear.apply(&x), expected);
+        assert_near(&linear.apply_any::<false>(&x), expected);
     }
 
     #[test]
-    fn near_weighs_the_bands_and_times_around() {
+    fn depthwise_conv_weighs_the_bands_and_times_around() {
         let (x, weights) = (image(), waves(4 * 3 * 7));
-        let near = DepthwiseConv::new(3, &weights, waves(4));
+        let conv = DepthwiseConv::new(3, &weights, waves(4));
         let expected = |row: usize, time: usize| {
             let (band, channel) = (row / 4, row % 4);
             let mut sum = waves(4)[channel];
@@ -403,7 +403,7 @@ mod tests {
             }
             sum
         };
-        assert_near(&near.apply(&x), expected);
-        assert_near(&near.apply_any::<false>(&x), expected);
+        assert_near(&conv.apply(&x), expected);
+        assert_near(&conv.apply_any::<false>(&x), expected);
     }
 }

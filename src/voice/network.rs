@@ -35,14 +35,12 @@ const SHIFT: usize = 160;
 /// 0.2 s: less is too short to tell.
 const LEAST_FRAMES: usize = 20;
 
-/// What a stage makes of the image: bands made into one, times made into one,
-/// blocks, channels while in the blocks, and fewer rows to look along time.
 struct Shape {
-    bands: usize,
-    times: usize,
+    bands_merged: usize,
+    times_merged: usize,
     blocks: usize,
-    wider: usize,
-    thinner: usize,
+    widening: usize,
+    narrowing: usize,
 }
 
 const STAGES: [Shape; 6] = [
@@ -53,13 +51,19 @@ const STAGES: [Shape; 6] = [
     shape(1, 4, 4, 1, 18),
     shape(2, 4, 3, 1, 18),
 ];
-const fn shape(bands: usize, times: usize, blocks: usize, wider: usize, thinner: usize) -> Shape {
+const fn shape(
+    bands_merged: usize,
+    times_merged: usize,
+    blocks: usize,
+    widening: usize,
+    narrowing: usize,
+) -> Shape {
     Shape {
-        bands,
-        times,
+        bands_merged,
+        times_merged,
         blocks,
-        wider,
-        thinner,
+        widening,
+        narrowing,
     }
 }
 
@@ -73,7 +77,7 @@ pub struct Network {
     blend: Blend,
     head: Linear,
     weigh: Linear,
-    /// The same, from the averages and spreads.
+    /// Like `weigh`, from the averages and spreads.
     weigh_all: Linear,
     weights: Linear,
     pooled: Scale,
@@ -93,7 +97,7 @@ impl Network {
         let stages = (STAGES.iter().enumerate())
             .map(|(i, shape)| {
                 let stage = Stage::read(model, i + 1, channels, shape)?;
-                channels *= shape.bands;
+                channels *= shape.bands_merged;
                 Ok(stage)
             })
             .collect::<Read<_>>()?;
@@ -102,7 +106,7 @@ impl Network {
         // Skips the filter of the high frequencies, and the Fourier transform.
         model.next += 3;
         let bins = 256;
-        // Bin by bin, unlike the others.
+        // This table alone is stored bin by bin, not band by band.
         let bins_weights = model.take(bins * BANDS)?;
         let bands = (0..BANDS)
             .map(|band| Band::new(bins_weights[band..].iter().step_by(BANDS).copied()))
@@ -246,7 +250,7 @@ fn by_channel(x: &Rows, channels: usize) -> Rows {
     }
 }
 
-/// Of all that was seen before, a part of each, by row.
+/// By image seen before, the share of each of its rows.
 struct Blend(Vec<Vec<f32>>);
 
 impl Blend {
@@ -286,18 +290,18 @@ struct Stage {
 impl Stage {
     fn read(model: &mut Weights, seen: usize, from: usize, shape: &Shape) -> Read<Self> {
         let blend = Blend::read(model, seen)?;
-        let channels = from * shape.bands;
-        let wide = channels * shape.wider;
+        let channels = from * shape.bands_merged;
+        let wide = channels * shape.widening;
         let shrink = StridedConv {
-            weights: model.take(wide * shape.bands * shape.times)?,
+            weights: model.take(wide * shape.bands_merged * shape.times_merged)?,
             biases: model.take(wide)?,
             from,
-            bands: shape.bands,
+            bands: shape.bands_merged,
         };
         let blocks = (0..shape.blocks)
             .map(|_| Block::read(model, wide))
             .collect::<Read<_>>()?;
-        let narrow = (shape.wider > 1)
+        let narrow = (shape.widening > 1)
             .then(|| model.linear_batch_norm(wide, channels, 1e-6))
             .transpose()?;
         Ok(Self {
@@ -305,8 +309,8 @@ impl Stage {
             shrink,
             blocks,
             narrow,
-            along: Along::read(model, ROWS / shape.thinner)?,
-            times: shape.times,
+            along: Along::read(model, ROWS / shape.narrowing)?,
+            times: shape.times_merged,
         })
     }
 
@@ -330,7 +334,7 @@ struct Block {
 
 impl Block {
     fn read(model: &mut Weights, channels: usize) -> Read<Self> {
-        let near = |model: &mut Weights| -> Read<_> {
+        let conv = |model: &mut Weights| -> Read<_> {
             Ok(DepthwiseConv::new(
                 3,
                 &model.take(channels * 9)?,
@@ -338,10 +342,10 @@ impl Block {
             ))
         };
         Ok(Self {
-            first: (near(model)?, model.linear(channels, channels)?),
+            first: (conv(model)?, model.linear(channels, channels)?),
             scale: model.batch_norm(channels, 1e-5)?,
             second: (
-                near(model)?,
+                conv(model)?,
                 model.linear_batch_norm(channels, channels, 1e-5)?,
             ),
         })
@@ -349,9 +353,9 @@ impl Block {
 
     fn apply(&self, mut x: Rows) -> Rows {
         let look =
-            |(near, linear): &(DepthwiseConv, Linear), x: &Rows| linear.apply(&near.apply(x));
+            |(conv, linear): &(DepthwiseConv, Linear), x: &Rows| linear.apply(&conv.apply(x));
         let mut y = look(&self.first, &x);
-        self.scale.apply_after_relu(&mut y);
+        self.scale.relu_then_apply(&mut y);
         x.add(&look(&self.second, &y));
         x.values.iter_mut().for_each(|x| *x = x.max(0.0));
         x
@@ -360,7 +364,7 @@ impl Block {
 
 struct Along {
     reduce: Linear,
-    layer_norm: LayerNorm,
+    norm: LayerNorm,
     looks: Vec<(DepthwiseConv, Linear)>,
     attention: Attention,
     expand: Linear,
@@ -370,7 +374,7 @@ impl Along {
     fn read(model: &mut Weights, rows: usize) -> Read<Self> {
         Ok(Self {
             reduce: model.linear(ROWS, rows)?,
-            layer_norm: model.layer_norm(rows)?,
+            norm: model.layer_norm(rows)?,
             looks: [7, 19, 31, 59]
                 .into_iter()
                 .map(|times| {
@@ -392,9 +396,9 @@ impl Along {
 
     fn apply(&self, mut x: Rows) -> Rows {
         let mut y = self.reduce.apply(&x);
-        self.layer_norm.apply(&mut y);
-        for (near, linear) in &self.looks {
-            let mut z = near.apply(&y);
+        self.norm.apply(&mut y);
+        for (conv, linear) in &self.looks {
+            let mut z = conv.apply(&y);
             z.values.iter_mut().for_each(|x| *x = gelu(*x));
             y.add(&linear.apply(&z));
         }
@@ -408,7 +412,7 @@ struct Attention {
     values: Linear,
     queries: Linear,
     out: Linear,
-    layer_norm: LayerNorm,
+    first_norm: LayerNorm,
     dense: [Linear; 2],
     last_norm: LayerNorm,
 }
@@ -420,7 +424,7 @@ impl Attention {
             values: model.linear(rows, rows)?,
             queries: model.linear(rows, rows)?,
             out: model.linear(rows, rows)?,
-            layer_norm: model.layer_norm(rows)?,
+            first_norm: model.layer_norm(rows)?,
             dense: [model.linear(rows, rows)?, model.linear(rows, rows)?],
             last_norm: model.layer_norm(rows)?,
         })
@@ -451,7 +455,7 @@ impl Attention {
             }
         }
         x.add(&self.out.apply(&y));
-        self.layer_norm.apply(&mut x);
+        self.first_norm.apply(&mut x);
         let mut y = self.dense[0].apply(&x);
         y.values.iter_mut().for_each(|x| *x = gelu_tanh(*x));
         x.add(&self.dense[1].apply(&y));

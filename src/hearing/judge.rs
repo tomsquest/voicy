@@ -154,8 +154,6 @@ impl Judge {
         }
     }
 
-    /// Gets used to how the user sounds from the samples `said` alone, a command's: not
-    /// from anyone's talk.
     pub fn end(&mut self, said: Range<usize>) {
         self.recognizer.end(said);
         self.eager = Eager::default();
@@ -204,8 +202,7 @@ impl<'a> Speech<'a> {
         self.cleaned.get_or_init(clean).as_deref()
     }
 
-    /// The best first: the phrase may be too short to tell. Without the silences: they
-    /// sound alike, whoever speaks.
+    /// The best first: the phrase may be too short to tell.
     fn parts(&self, said: &Range<usize>) -> impl Iterator<Item = &[i16]> {
         let ranges = [said.clone(), self.spoken.clone()];
         let cleaned = std::iter::once_with(|| self.cleaned()).flatten();

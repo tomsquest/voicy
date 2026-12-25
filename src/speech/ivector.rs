@@ -37,7 +37,7 @@ pub struct Extractor {
 /// A Gaussian: one of the sounds there are.
 struct Sound {
     constant: f32,
-    /// Its mean by its precision, and its precision.
+    /// Each mean times its precision.
     means: Vec<f32>,
     precisions: Vec<f32>,
     /// How a frame of it changes the equations of the i-vector.
@@ -45,7 +45,7 @@ struct Sound {
     quadratic: Triangle,
 }
 
-/// The lower half of a symmetric matrix, row after row: the other says the same.
+/// The lower half of a symmetric matrix, row after row.
 type Triangle = Vec<f32>;
 
 const fn row(i: usize) -> usize {

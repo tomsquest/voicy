@@ -25,6 +25,7 @@ Write one only for:
 - a magic value: its unit, and why this value. Unknown? Say so in the pull
   request, never make a reason up;
 - a surprising choice, or a trap: why, not what;
+- what a type can't tell: a unit, or what `None` or an error means;
 - a workaround: when to remove it;
 - an algorithm or a data layout that names can't tell, in a line or two;
 - `// SAFETY:`.
@@ -33,7 +34,8 @@ Never describe what another file defines. When you change code, fix or delete
 the comments about it. Before each commit, reread every comment in the diff,
 and delete those not on this list.
 
-Exception: the `///` of the config's options are its JSON schema, for the user.
+Exceptions: what the user reads (the `///` of the config's options, which are its
+JSON schema, and `default.jsonc`), and the map of the modules in `main.rs`.
 
 ## Checks
 

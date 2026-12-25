@@ -7,18 +7,17 @@ use std::ops::Range;
 
 use super::lexicon::{self, Lexicon, PHONES, Phone, SILENCE, Scores, Sound};
 
-/// The mismatch at the limit of what passes for a phrase, in nats. Chosen on the
-/// recordings of docs/models-bench.md. Of a word:
+// The limits are mismatches, in nats, chosen on the recordings of docs/models-bench.md.
+
 const WORD_LIMIT: f32 = 15.0;
-/// Of the first one, of 3 sounds at most, and for each more. The others may be said
-/// without it: "le terminal", for "kit terminal".
+/// For up to 3 sounds. Lower, as the other words may be said without the first: "le
+/// terminal", for "kit terminal".
 const FIRST_WORD_LIMIT: f32 = 8.0;
 const FIRST_WORD_PER_SOUND: f32 = 1.0;
-/// Of the whole phrase, of 7 sounds at most, and for each more.
+/// For up to [`PHRASE_SOUNDS`].
 const PHRASE_LIMIT: f32 = 14.0;
 const PHRASE_SOUNDS: usize = 7;
 const PHRASE_PER_SOUND: f32 = 2.0;
-/// The confidence at this limit. It is 1 without any mismatch.
 const CONFIDENCE_AT_LIMIT: f32 = 0.6;
 
 /// In frames of 30 ms: the longest silence between two words, and how long a
@@ -28,16 +27,16 @@ const SLOWEST: usize = 6;
 /// Two phrases that start less than this apart, in frames, are heard in the
 /// same sounds.
 const SAME_START: usize = 3;
-/// A path this far behind is lost.
+/// In nats.
 const LOST_BEHIND: f32 = 60.0;
 /// The sounds before the end of a phrase from which it may be over: some are
 /// said, but not scored yet.
 const NEAR_END: u8 = 4;
-/// The mismatch at the limit there: of a whole phrase of 14 sounds.
+/// That of a phrase of 14 sounds.
 const NEAR_END_LIMIT: f32 = PHRASE_LIMIT + 7.0 * PHRASE_PER_SOUND;
 
 const NEVER: f32 = f32::NEG_INFINITY;
-/// The start of [`Progress::heard`].
+/// Ends a chain of [`Progress::heard`].
 const NOTHING: u32 = u32::MAX;
 
 pub type Words = Vec<Vec<Vec<Sound>>>;
@@ -46,9 +45,9 @@ pub struct Spotter {
     any: AnySounds,
     nodes: Vec<Node>,
     phrases: Vec<Phrase>,
-    /// With another word, which nobody asked for.
+    /// The phrases, with another word, which nobody asked for.
     others: Vec<Phrase>,
-    /// With a word that only its last sounds tell from the phrase's.
+    /// The phrases, with a word that only its last sounds tell from theirs.
     endings: Vec<Phrase>,
 }
 

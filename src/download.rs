@@ -12,8 +12,7 @@ pub struct Download {
     pub sha256: &'static str,
 }
 
-/// A release of voicy that keeps a copy of each, for when a site fails.
-const BACKUP: &str = "models-2026-12";
+const BACKUP_RELEASE: &str = "models-2026-12";
 
 pub fn cache() -> PathBuf {
     files::xdg_dir("XDG_CACHE_HOME", ".cache").join("voicy")
@@ -112,13 +111,13 @@ impl Download {
         let mut gh = Command::new("sh");
         gh.arg("-c").arg(format!(
             "releases=repos/tomsquest/voicy/releases
-            id=$(gh api $releases/tags/{BACKUP} --jq '.assets[] | select(.name == \"{zip}\").id') &&
+            id=$(gh api $releases/tags/{BACKUP_RELEASE} --jq '.assets[] | select(.name == \"{zip}\").id') &&
             gh api $releases/assets/$id -H 'Accept: application/octet-stream'"
         ));
         [
             curl(self.site),
             curl(&format!(
-                "https://github.com/tomsquest/voicy/releases/download/{BACKUP}"
+                "https://github.com/tomsquest/voicy/releases/download/{BACKUP_RELEASE}"
             )),
             gh,
         ]

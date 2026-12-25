@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 
-use crate::hearing::segments::LONGEST_SEGMENT_FRAMES;
+use crate::hearing::segments::LONGEST_COMMAND_SEGMENT_FRAMES;
 use crate::hearing::{Heard, Outcome};
 use crate::sound::{FRAME, Frame, recordings};
 
@@ -93,13 +93,13 @@ impl Window {
         Self {
             before,
             after,
-            recent: VecDeque::with_capacity(before + LONGEST_SEGMENT_FRAMES),
+            recent: VecDeque::with_capacity(before + LONGEST_COMMAND_SEGMENT_FRAMES),
             waiting: Vec::new(),
         }
     }
 
     fn push(&mut self, frame: &Frame) -> Vec<Recording> {
-        if self.recent.len() == self.before + LONGEST_SEGMENT_FRAMES {
+        if self.recent.len() == self.before + LONGEST_COMMAND_SEGMENT_FRAMES {
             self.recent.pop_front();
         }
         self.recent.push_back(*frame);
@@ -224,10 +224,10 @@ mod tests {
     #[test]
     fn the_window_keeps_only_what_it_needs() {
         let mut window = Window::new(2, 1);
-        for i in 0..2 * (2 + LONGEST_SEGMENT_FRAMES) {
+        for i in 0..2 * (2 + LONGEST_COMMAND_SEGMENT_FRAMES) {
             window.push(&frame(i % 1000));
         }
-        assert_eq!(window.recent.len(), 2 + LONGEST_SEGMENT_FRAMES);
+        assert_eq!(window.recent.len(), 2 + LONGEST_COMMAND_SEGMENT_FRAMES);
     }
 
     fn heard(outcome: Outcome, samples: Vec<i16>) -> Heard {
