@@ -141,12 +141,14 @@ What we learnt:
   decode it again: of first commands, half as many are missed. In loud noise, take the steady
   part of it away first. Doing so all the time is worse: far voices get clearer, and voicy
   believes the user still speaks.
-
 - **Don't tune the limits on one prefix.** Six of them, for each word and for the phrase, were
   mostly chosen on "go". Two do as well: 2 nats per sound, and 8 for the first word. "kit"
   commands missed: 9 of 294, not 11; phrases without a prefix, obeyed by mistake in 2 hours of
   public speech: 14, not 40. Without the limit on the first word, 81 of 240 commands said
-  without their "kit" are obeyed; with it, none.
+  without their "kit" are obeyed; with it, none. By synthetic voices,
+  long first words such as "jarvis" or "copilote" do as well: 60 commands missed of 198, not
+  58. The cost, by them too: 14 of 131 phrases said without one of their words are obeyed,
+  not 10.
 - **Try noise that never stops.** voicy ended speech at a lower threshold than the one it
   starts at. That helps when the noise starts 2.5 s before the command, as in our bench: 42
   missed of 207, not 51. But live, the fans never stop, and passed for speech without an end.
