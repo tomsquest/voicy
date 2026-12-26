@@ -43,7 +43,7 @@ const LONGER_COMMAND_MARGIN: f32 = 5.0;
 /// "close". From 1.5 on, it costs more commands and stops nothing else.
 const LAST_SOUND_MARGIN: f32 = 1.0;
 /// For a French word one sound away to have been said instead: "kit close", not "kit
-/// claude". At 4, 3 of 16 "kit close" pass: see docs/models-bench.md.
+/// claude". At 4, 3 of 16 "kit close" pass.
 const OTHER_WORD_MARGIN: f32 = 2.0;
 
 /// The worst last, for `Ord`.

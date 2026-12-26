@@ -15,7 +15,7 @@ use crate::sys::files;
 use network::Network;
 
 /// Cosine, from -1 to 1. At 0.43, 0.75 % of strangers are obeyed, and 2 "kit" of 438
-/// refused: see docs/models-bench.md.
+/// refused.
 pub const MIN_SIMILARITY: f32 = 0.43;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
