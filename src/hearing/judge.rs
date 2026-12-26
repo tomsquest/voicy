@@ -68,7 +68,7 @@ impl Judge {
         let look = match moment {
             Moment::Speech => self.eager.is_due(segment.speech) && self.recognizer.near_end(),
             Moment::Quiet => false,
-            Moment::Pause | Moment::End => true,
+            Moment::Pause | Moment::LongPause | Moment::End => true,
         };
         if !look {
             return None;
@@ -91,20 +91,24 @@ impl Judge {
         });
         stats.decodings += 1;
         let enough = self.limits.enough(&decision, moment);
+        let sure = self.limits.enough(&decision, Moment::End);
         let answers = match moment {
             Moment::Speech | Moment::Quiet => {
                 let found = decision.command.filter(|_| enough);
                 self.eager.confirms(segment.speech, found)
             }
             Moment::Pause => enough,
+            Moment::LongPause => {
+                let unfinished = decision.doubt == Doubt::PhraseUnfinished;
+                decision.command.is_some() && !sure && !unfinished
+            }
             Moment::End => true,
         };
         if !answers {
             return None;
         }
 
-        let sure = self.limits.enough(&decision, Moment::End);
-        let voice = if sure {
+        let voice = if sure || !ended {
             let whose = || self.voices.whose(speech.parts(&decision.said));
             stats.step(&mut steps, "voiceprint", whose)
         } else {
@@ -167,7 +171,7 @@ impl Limits {
     fn enough(&self, decision: &Decision, moment: Moment) -> bool {
         let (worst, least) = match moment {
             Moment::Speech | Moment::Quiet => (Doubt::None, eager::MIN_CONFIDENCE),
-            Moment::Pause => (Doubt::WordUnfinished, 0.0),
+            Moment::Pause | Moment::LongPause => (Doubt::WordUnfinished, 0.0),
             Moment::End => (Doubt::PhraseUnfinished, 0.0),
         };
         let confident = |command: usize| decision.confidence >= Some(self.0[command].max(least));
