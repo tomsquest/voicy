@@ -9,8 +9,9 @@ use zbus::Connection;
 use crate::config::{self, Action, Command, Config};
 use crate::desktop::apps::App;
 use crate::desktop::bus::{self, BRIEF_MS, NOTIFICATIONS, PLASMA, Urgency, is_there};
+use crate::desktop::icons;
 use crate::desktop::kwin::Kwin;
-use crate::sys::warn;
+use crate::sys::{files, warn};
 
 /// Plasma would keep a command on display for 1.8 s, and has no setting for it:
 /// voicy has `KWin` close it. A volume change just after a command shows in the same
@@ -23,6 +24,10 @@ for (const w of workspace.stackingOrder) {
 }
 "#;
 
+/// Red, as nothing is done. voicy's own: the theme's "dialog-question" may be green
+/// (Papirus), as if all went well.
+const UNSURE: &str = include_str!("icons/voicy-unsure.svg");
+
 pub struct Notifier {
     bus: Connection,
     /// Told of each on-screen display, to close it; None on another desktop than
@@ -30,6 +35,7 @@ pub struct Notifier {
     closer: Option<mpsc::Sender<()>>,
     /// Each command's icon, and what it does.
     shown: Vec<(String, String)>,
+    unsure_icon: String,
 }
 
 impl Notifier {
@@ -57,6 +63,10 @@ impl Notifier {
             bus: bus.clone(),
             closer: on_plasma.then(|| closer(kwin.clone())),
             shown,
+            unsure_icon: unsure_icon().unwrap_or_else(|message| {
+                warn(format_args!("voicy's icon won't show: {message}"));
+                "dialog-error".into()
+            }),
         })
     }
 
@@ -69,7 +79,7 @@ impl Notifier {
     /// Command `i` is heard, too unsure.
     pub fn unsure(&self, i: usize) {
         let (_, text) = &self.shown[i];
-        self.show("dialog-question", &format!("{text}?"));
+        self.show(&self.unsure_icon, &format!("{text}?"));
     }
 
     fn show(&self, icon: &str, text: &str) {
@@ -85,6 +95,15 @@ impl Notifier {
         );
         let _ = closer.send(());
     }
+}
+
+/// Writes [`UNSURE`] where the desktop can read it, and returns its URL.
+fn unsure_icon() -> Result<String, String> {
+    let dir = files::runtime_dir()?.join("icons");
+    let name = icons::write(&dir, "voicy-unsure", UNSURE)?;
+    // Plasma adds "-rtl" to any icon, in a language written right to left.
+    files::write(&dir.join(format!("{name}.svg-rtl")), UNSURE)?;
+    Ok(format!("file://{}/{name}.svg", dir.display()))
 }
 
 /// Closes Plasma's on-screen display [`BRIEF_MS`] after the last one, on a thread of

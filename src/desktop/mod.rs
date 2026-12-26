@@ -9,6 +9,7 @@ pub mod apps;
 mod browser;
 pub mod bus;
 pub mod checks;
+pub mod icons;
 mod keyboard;
 mod kwin;
 mod notifier;

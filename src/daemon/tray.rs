@@ -15,7 +15,7 @@ use ksni::menu::{MenuItem, StandardItem};
 use super::paused::Paused;
 use super::requests::{Request, Requests};
 use crate::desktop::alerts::Alerts;
-use crate::desktop::opener;
+use crate::desktop::{icons, opener};
 use crate::sys::{files, warn};
 
 pub struct Tray {
@@ -36,34 +36,19 @@ struct Icons {
 
 pub type Handle = ksni::blocking::Handle<Tray>;
 
-/// The listening and stopped icons.
-const ICONS: [(&str, &str); 2] = [
-    ("voicy-listening", include_str!("icons/voicy-listening.svg")),
-    ("voicy-stopped", include_str!("icons/voicy-stopped.svg")),
-];
+const LISTENING: &str = include_str!("icons/voicy-listening.svg");
+const STOPPED: &str = include_str!("icons/voicy-stopped.svg");
 
 /// Writes the icons into `$XDG_RUNTIME_DIR/voicy/icons`, an icon theme
-/// directory, and returns it with their names. A name ends with a hash of the
-/// icon, so that the tray host can't show a cached older drawing.
+/// directory, and returns it with their names.
 fn write_icons() -> Result<Icons, String> {
     let theme = files::runtime_dir()?.join("icons");
     let dir = theme.join("hicolor/scalable/status");
     let _ = std::fs::remove_dir_all(&dir); // older drawings
-    let [listening, stopped] = ICONS.map(|(name, svg)| format!("{name}-{:08x}", fnv1a(svg)));
-    for (name, (_, svg)) in [&listening, &stopped].into_iter().zip(ICONS) {
-        files::write(&dir.join(format!("{name}.svg")), svg)?;
-    }
     Ok(Icons {
+        listening: icons::write(&dir, "voicy-listening", LISTENING)?,
+        stopped: icons::write(&dir, "voicy-stopped", STOPPED)?,
         theme,
-        listening,
-        stopped,
-    })
-}
-
-/// FNV-1a, 32 bits: stable across builds, unlike std's hasher.
-fn fnv1a(text: &str) -> u32 {
-    text.bytes().fold(0x811c_9dc5, |hash, byte| {
-        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
     })
 }
 
@@ -155,16 +140,4 @@ fn item(label: &str, icon: &str, activate: fn(&mut Tray)) -> MenuItem<Tray> {
         ..StandardItem::default()
     }
     .into()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn icon_names_change_with_the_drawing() {
-        assert_eq!(fnv1a(""), 0x811c_9dc5);
-        assert_eq!(fnv1a("a"), 0xe40c_292c);
-        assert_ne!(fnv1a(ICONS[0].1), fnv1a(ICONS[1].1));
-    }
 }
