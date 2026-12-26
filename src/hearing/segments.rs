@@ -11,6 +11,10 @@ const END_PROBABILITY: f32 = 0.35;
 /// 48 ms. From 32 to 96 ms, voicy errs as much.
 const EARLY_SILENCE_FRAMES: u32 = 3;
 const EARLY_SILENCE: Duration = FRAME_DURATION.saturating_mul(EARLY_SILENCE_FRAMES);
+/// 112 ms, to ask about an unsure command. On the author's recordings, another command
+/// was then obeyed after 2 questions of 129; at 48 ms, after 12 of 141: "kit c", of
+/// "kit claude", passes for "kit code".
+const LONG_PAUSE_FRAMES: u32 = 7;
 /// 304 ms. Shorter cuts a command in two at a pause in it; longer hears no better.
 const END_SILENCE_FRAMES: u32 = 19;
 const END_SILENCE: Duration = FRAME_DURATION.saturating_mul(END_SILENCE_FRAMES);
@@ -31,6 +35,8 @@ pub enum Moment {
     Quiet,
     /// Once per silence: a command may be over.
     Pause,
+    /// Once per silence too: a command is probably over.
+    LongPause,
     End,
 }
 
@@ -39,6 +45,7 @@ impl Moment {
         match self {
             Self::Speech | Self::Quiet => Duration::ZERO,
             Self::Pause => EARLY_SILENCE,
+            Self::LongPause => FRAME_DURATION * LONG_PAUSE_FRAMES,
             Self::End => END_SILENCE,
         }
     }
@@ -157,6 +164,8 @@ impl Segmenter {
             Moment::Speech
         } else if current.quiet == EARLY_SILENCE_FRAMES {
             Moment::Pause
+        } else if current.quiet == LONG_PAUSE_FRAMES {
+            Moment::LongPause
         } else {
             Moment::Quiet
         };
@@ -194,15 +203,15 @@ mod tests {
             .collect()
     }
 
-    fn pauses(segmenter: &mut Segmenter, prob: f32, n: u32) -> usize {
+    fn count(segmenter: &mut Segmenter, moment: Moment, prob: f32, n: u32) -> usize {
         (0..n)
-            .filter(|_| {
-                matches!(
-                    segmenter.push_heard(&[0; FRAME], prob),
-                    Some((Moment::Pause, _))
-                )
-            })
+            .filter_map(|_| Some(segmenter.push_heard(&[0; FRAME], prob)?.0))
+            .filter(|&other| other == moment)
             .count()
+    }
+
+    fn pauses(segmenter: &mut Segmenter, prob: f32, n: u32) -> usize {
+        count(segmenter, Moment::Pause, prob, n)
     }
 
     #[test]
@@ -263,6 +272,17 @@ mod tests {
         assert_eq!(pauses(&mut s, SILENCE, 10), 1);
         assert_eq!(pauses(&mut s, SPEECH, 5), 0);
         assert_eq!(pauses(&mut s, SILENCE, 10), 1);
+    }
+
+    #[test]
+    fn a_pause_that_lasts_makes_one_long_pause() {
+        let mut s = Segmenter::default();
+        let long_pauses = |s: &mut _, prob, n| count(s, Moment::LongPause, prob, n);
+        for _ in 0..2 {
+            assert_eq!(long_pauses(&mut s, SPEECH, 20), 0);
+            assert_eq!(long_pauses(&mut s, SILENCE, LONG_PAUSE_FRAMES - 1), 0);
+            assert_eq!(long_pauses(&mut s, SILENCE, 5), 1);
+        }
     }
 
     #[test]

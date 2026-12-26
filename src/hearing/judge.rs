@@ -67,7 +67,7 @@ impl Judge {
         (stats.steps).time_more("follow", || self.recognizer.follow(&segment.samples));
         let look = match moment {
             Moment::Speech => self.eager.is_due(segment.speech) && self.recognizer.near_end(),
-            Moment::Quiet => false,
+            Moment::Quiet | Moment::LongPause => false,
             Moment::Pause | Moment::End => true,
         };
         if !look {
@@ -80,19 +80,14 @@ impl Judge {
         let mut steps = Steps::default();
         steps.add("silence", moment.silence());
 
+        let spoken = ended.then_some(&speech.spoken);
         let decision = stats.step(&mut steps, "decode", || {
-            let decision = self.recognizer.decide(speech.samples);
-            self.recognizer.surer(
-                decision,
-                || speech.cleaned(),
-                ended.then_some(&speech.spoken),
-                |decision| self.limits.enough(decision, Moment::End),
-            )
+            decide(&mut self.recognizer, &self.limits, &speech, spoken)
         });
         stats.decodings += 1;
         let enough = self.limits.enough(&decision, moment);
         let answers = match moment {
-            Moment::Speech | Moment::Quiet => {
+            Moment::Speech | Moment::Quiet | Moment::LongPause => {
                 let found = decision.command.filter(|_| enough);
                 self.eager.confirms(segment.speech, found)
             }
@@ -130,6 +125,18 @@ impl Judge {
         })
     }
 
+    /// The command to ask about before the end, unless it may be the start of another.
+    pub fn question(&mut self, segment: &Segment, stats: &mut Stats) -> Option<usize> {
+        let speech = Speech::new(&segment.samples, segment.spoken(), Some(&self.background));
+        let decision = (stats.steps).time_more("decode", || {
+            decide(&mut self.recognizer, &self.limits, &speech, None)
+        });
+        stats.decodings += 1;
+        let ask = decision.doubt != Doubt::PhraseUnfinished
+            && !self.limits.enough(&decision, Moment::End);
+        decision.command.filter(|_| ask)
+    }
+
     /// Its start may be a command, missed.
     pub fn answer_conversation(&mut self, segment: &Segment, stats: &mut Stats) -> Heard {
         let speech = Speech::new(segment.start(), segment.spoken(), None);
@@ -160,13 +167,30 @@ impl Judge {
     }
 }
 
+fn decide(
+    recognizer: &mut Recognizer,
+    limits: &Limits,
+    speech: &Speech,
+    spoken: Option<&Range<usize>>,
+) -> Decision {
+    let decision = recognizer.decide(speech.samples);
+    recognizer.surer(
+        decision,
+        || speech.cleaned(),
+        spoken,
+        |decision| limits.enough(decision, Moment::End),
+    )
+}
+
 struct Limits(Vec<f64>);
 
 impl Limits {
     /// The sooner, the surer it must be: the user may go on.
     fn enough(&self, decision: &Decision, moment: Moment) -> bool {
         let (worst, least) = match moment {
-            Moment::Speech | Moment::Quiet => (Doubt::None, eager::MIN_CONFIDENCE),
+            Moment::Speech | Moment::Quiet | Moment::LongPause => {
+                (Doubt::None, eager::MIN_CONFIDENCE)
+            }
             Moment::Pause => (Doubt::WordUnfinished, 0.0),
             Moment::End => (Doubt::PhraseUnfinished, 0.0),
         };

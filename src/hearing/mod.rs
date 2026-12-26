@@ -93,6 +93,10 @@ pub struct Ears {
     judge: Judge,
     /// Of the command obeyed in the current speech, whose rest is ignored.
     obeyed: Option<Range<usize>>,
+    /// In the current speech.
+    asked: Option<usize>,
+    /// Not given yet.
+    question: Option<usize>,
     noises: Noises,
     stats: Stats,
 }
@@ -104,6 +108,8 @@ impl Ears {
             segmenter: Segmenter::default(),
             judge,
             obeyed: None,
+            asked: None,
+            question: None,
             noises: Noises::default(),
             stats: Stats::default(),
         };
@@ -127,6 +133,8 @@ impl Ears {
         self.segmenter = Segmenter::default();
         self.judge.forget();
         self.obeyed = None;
+        self.asked = None;
+        self.question = None;
         self.noises = Noises::default();
     }
 
@@ -135,8 +143,13 @@ impl Ears {
         let stats = &mut self.stats;
         let (moment, segment) = (stats.steps).time_more("detect", || self.segmenter.push(frame))?;
         let ended = moment == Moment::End;
+        let mut unsure = None;
         let mut heard = match segment.length() {
             _ if self.obeyed.is_some() => None,
+            Length::Command if moment == Moment::LongPause => {
+                unsure = self.judge.question(segment, stats);
+                None
+            }
             Length::Command => self.judge.answer(moment, segment, stats),
             _ if !ended => None,
             Length::Noise => {
@@ -148,16 +161,28 @@ impl Ears {
         };
         if let Some(heard) = &mut heard {
             heard.noises = std::mem::take(&mut self.noises);
-            if heard.obeyed().is_some() {
-                self.obeyed = Some(heard.decision.said.clone());
+            match heard.outcome {
+                Outcome::Obeyed(_) => self.obeyed = Some(heard.decision.said.clone()),
+                Outcome::Unsure(command) => unsure = Some(command),
+                _ => {}
             }
+        }
+        if unsure.is_some() && unsure != self.asked {
+            self.asked = unsure;
+            self.question = unsure;
         }
         if ended {
             stats.sounds += 1;
+            self.asked = None;
             let said = self.obeyed.take().unwrap_or_default();
             (stats.steps).time_more("adapt", || self.judge.end(said));
         }
         heard
+    }
+
+    /// The command to ask about, given once. It may still be obeyed, later in the speech.
+    pub fn question(&mut self) -> Option<usize> {
+        self.question.take()
     }
 
     pub fn noises_left(&mut self) -> Option<Noises> {
@@ -325,6 +350,44 @@ mod tests {
                 ears.forget();
             }
         }
+    }
+
+    /// And whether each came with the answer, at the end.
+    fn questions(ears: &mut Ears, recording: &[Frame]) -> Vec<(usize, bool)> {
+        (recording.iter())
+            .filter_map(|frame| {
+                let answered = ears.hear(frame).is_some();
+                Some((ears.question()?, answered))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_unsure_command_is_asked_about_once_before_the_end() {
+        let mut config = recordings_config();
+        let (claude, said) = (command(&config, "go claude"), recording("go-claude"));
+        assert_eq!(questions(&mut ears(&config), &said), [], "sure");
+        // Never sure enough to obey.
+        config.min_confidence = 2.0;
+        let mut ears = ears(&config);
+        for _ in 0..2 {
+            assert_eq!(questions(&mut ears, &said), [(claude, false)]);
+        }
+        assert_eq!(questions(&mut ears, &recording("quoi")), [], "no command");
+    }
+
+    #[test]
+    fn what_may_start_a_longer_command_is_asked_about_at_the_end() {
+        let mut config = recordings_config();
+        config.min_confidence = 2.0;
+        let mut longer = config.commands[0].clone();
+        longer.trigger = vec!["go terminal claude".into()];
+        config.commands.push(longer);
+        let terminal = command(&config, "go terminal");
+        assert_eq!(
+            questions(&mut ears(&config), &recording("go-terminal")),
+            [(terminal, true)]
+        );
     }
 
     /// A fourth higher, and faster.

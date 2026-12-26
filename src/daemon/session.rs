@@ -9,7 +9,7 @@ use super::requests::Requests;
 use crate::config::Config;
 use crate::desktop::Desktop;
 use crate::desktop::alerts::Alerts;
-use crate::hearing::{Ears, Heard, Outcome};
+use crate::hearing::{Ears, Heard};
 use crate::log;
 use crate::sound::microphone::{Microphone, Source};
 use crate::speech::Model;
@@ -51,7 +51,11 @@ pub fn listen(
         if let Some(recorder) = &mut recorder {
             recorder.push(&frame);
         }
-        if let Some(mut heard) = ears.hear(&frame) {
+        let heard = ears.hear(&frame);
+        if let Some(command) = ears.question() {
+            desktop.show_unsure(command);
+        }
+        if let Some(mut heard) = heard {
             respond(&mut heard, &desktop);
             // After the response: nothing here delays it.
             let saved = recorder
@@ -106,12 +110,8 @@ fn hear_through(ears: &mut Ears, microphone: &Source) {
 
 /// Shown first: the user sees at once that voicy heard.
 fn respond(heard: &mut Heard, desktop: &Desktop) {
-    match heard.outcome {
-        Outcome::Obeyed(command) => {
-            heard.steps.time("notify", || desktop.show(command));
-            desktop.start(command);
-        }
-        Outcome::Unsure(command) => desktop.show_unsure(command),
-        Outcome::OtherVoice(_) | Outcome::Dropped(_) | Outcome::TooLong | Outcome::NoMatch => {}
+    if let Some(command) = heard.obeyed() {
+        heard.steps.time("notify", || desktop.show(command));
+        desktop.start(command);
     }
 }
