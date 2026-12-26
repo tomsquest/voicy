@@ -101,6 +101,8 @@ impl Notifier {
 fn unsure_icon() -> Result<String, String> {
     let dir = files::runtime_dir()?.join("icons");
     let name = icons::write(&dir, "voicy-unsure", UNSURE)?;
+    // Plasma adds "-rtl" to any icon, in a language written right to left.
+    files::write(&dir.join(format!("{name}.svg-rtl")), UNSURE)?;
     Ok(format!("file://{}/{name}.svg", dir.display()))
 }
 
