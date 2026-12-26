@@ -74,9 +74,9 @@ impl PrivateBus {
     }
 
     pub fn connect(&self, name: Option<&str>) -> Connection {
-        let client = Builder::address(self.address()).unwrap();
+        let client = Builder::address(self.address());
         let client = match name {
-            Some(name) => client.name(name).unwrap(),
+            Some(name) => client.name(name),
             None => client,
         };
         zbus::block_on(client.build()).unwrap()

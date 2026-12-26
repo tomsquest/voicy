@@ -71,10 +71,14 @@ impl Tray {
     }
 
     fn open_config(&self) {
-        let what = "open the config";
-        if let Err(message) = opener::open(&self.config, what, &self.alerts) {
-            self.alerts.failed(what, &message);
-        }
+        let (config, alerts) = (self.config.clone(), self.alerts.clone());
+        // Away from the thread that reads the bus: an alert there would panic.
+        std::thread::spawn(move || {
+            let what = "open the config";
+            if let Err(message) = opener::open(&config, what, &alerts) {
+                alerts.failed(what, &message);
+            }
+        });
     }
 }
 
@@ -100,7 +104,7 @@ impl ksni::Tray for Tray {
         }
     }
 
-    fn activate(&mut self, _x: i32, _y: i32) {
+    fn activate(&mut self, _x: i32, _y: i32, _xdg_token: Option<String>) {
         self.toggle();
     }
 
@@ -125,7 +129,7 @@ fn item(label: &str, icon: &str, activate: fn(&mut Tray)) -> MenuItem<Tray> {
     StandardItem {
         label: label.into(),
         icon_name: icon.into(),
-        activate: Box::new(activate),
+        activate: Box::new(move |tray, _xdg_token| activate(tray)),
         ..StandardItem::default()
     }
     .into()

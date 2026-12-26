@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 
-use zbus::Connection;
-use zbus::zvariant::Value;
+use zbus::{Connection, Variant};
 
 pub const PLASMA: &str = "org.kde.plasmashell";
 pub const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
@@ -34,9 +33,9 @@ pub fn notify(bus: &Connection, icon: &str, (summary, body): (&str, &str), urgen
     let no_actions: &[&str] = &[];
     let brief = urgency == Urgency::Low;
     let hints = HashMap::from([
-        ("urgency", Value::from(urgency as u8)),
+        ("urgency", Variant::from(urgency as u8)),
         // Out of the history.
-        ("transient", Value::from(brief)),
+        ("transient", Variant::from(brief)),
     ]);
     // -1: the server chooses how long to show it.
     let timeout = if brief { i32::from(BRIEF_MS) } else { -1 };
@@ -64,17 +63,15 @@ pub fn send<B>(
     (interface, method): (&str, &str),
     body: &B,
 ) where
-    B: serde::Serialize + zbus::zvariant::DynamicType,
+    B: serde::Serialize + zbus::DynamicType,
 {
-    let sent = || {
-        let message = zbus::Message::method_call(path, method)?
-            .destination(destination)?
-            .interface(interface)?
-            .with_flags(zbus::message::Flags::NoReplyExpected)?
-            .build(body)?;
-        zbus::block_on(bus.send(&message))
-    };
-    if let Err(e) = sent() {
+    let sent = zbus::Message::method_call(path, method)
+        .destination(destination)
+        .interface(interface)
+        .with_flags(zbus::message::Flags::NO_REPLY_EXPECTED)
+        .build(body)
+        .and_then(|message| zbus::block_on(bus.send(&message)));
+    if let Err(e) = sent {
         eprintln!("notification: {e}");
     }
 }

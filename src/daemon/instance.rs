@@ -33,24 +33,21 @@ impl Instance {
         Self::claim_on(Builder::session())
     }
 
-    fn claim_on(builder: zbus::Result<Builder<'_>>) -> Result<Self, String> {
-        zbus::block_on(async {
-            builder?
-                .serve_at(OBJECT, Answers { listening: false })?
-                .name(NAME)?
-                // zbus's defaults would take the name from the voicy that runs.
-                .allow_name_replacements(false)
-                .replace_existing_names(false)
-                .build()
-                .await
-        })
-        .map(|bus| Self { bus })
-        .map_err(|e| match e {
-            zbus::Error::NameTaken => "already running. To stop it: Quit in its tray icon's \
+    fn claim_on(builder: Builder<'_>) -> Result<Self, String> {
+        let builder = builder
+            .serve_at(OBJECT, Answers { listening: false })
+            .name(NAME)
+            // zbus's defaults would take the name from the voicy that runs.
+            .allow_name_replacements(false)
+            .replace_existing_names(false);
+        zbus::block_on(builder.build())
+            .map(|bus| Self { bus })
+            .map_err(|e| match e {
+                zbus::Error::NameTaken => "already running. To stop it: Quit in its tray icon's \
                                        menu, or `voicy stop` if it is the service"
-                .into(),
-            e => format!("session D-Bus: {e}"),
-        })
+                    .into(),
+                e => format!("session D-Bus: {e}"),
+            })
     }
 
     pub fn bus(&self) -> &Connection {
