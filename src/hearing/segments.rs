@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::ops::Range;
 use std::time::Duration;
 
-use crate::sound::{FRAME, FRAME_DURATION, Frame};
+use crate::sound::{FRAME, FRAME_DURATION, Frame, SAMPLE_RATE};
 
 /// Under it, a frame also counts as quiet, for a pause.
 const START_PROBABILITY: f32 = 0.5;
@@ -23,6 +23,9 @@ pub const SHORTEST_COMMAND: Duration = Duration::from_millis(200);
 /// 3 s, as a noise may lengthen a command. Longer speech is conversation.
 pub const LONGEST_COMMAND: Duration = FRAME_DURATION.saturating_mul(LONGEST_COMMAND_FRAMES);
 const LONGEST_COMMAND_FRAMES: u32 = 188;
+/// 750 ms, between two sounds of the author's: "kit close" right after a noise, 552 ms into
+/// the speech; the "quitte" of "ne me quitte pas", which passes for "kit code", after 972.
+const LATEST_COMMAND_START: usize = SAMPLE_RATE as usize * 3 / 4;
 /// 300 ms, as 200 ms lost the start of "passe sur".
 const PREROLL_FRAMES: usize = 19;
 const MAX_SEGMENT_FRAMES: u32 = 1875; // 30 s
@@ -70,6 +73,10 @@ impl Segment {
         // Whole frames: they fit.
         let samples = self.speech.as_millis() / FRAME_DURATION.as_millis() * FRAME as u128;
         self.preroll..self.preroll + usize::try_from(samples).unwrap_or(0)
+    }
+
+    pub fn opens_with(&self, said: &Range<usize>) -> bool {
+        said.start <= self.preroll + LATEST_COMMAND_START
     }
 
     pub fn length(&self) -> Length {

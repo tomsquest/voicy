@@ -18,7 +18,7 @@ no match    heard i fo keu ji al | speech=1056ms level=-24dB
 | Line | The speech | If you did say a command |
 | --- | --- | --- |
 | `ok` | said a command | |
-| `unsure` | said one, but not surely enough: voicy only asks | lower `min_confidence`; speak louder, or raise the microphone's volume |
+| `unsure` | said one, but not surely enough: voicy only asks, or does nothing in the middle of a sentence | lower `min_confidence`; speak louder, or raise the microphone's volume |
 | `unsure`: `another command or word fits as well` | sounds as much like another command, or a word that is none: "kit close", for "kit claude" | say it more clearly; or change its phrase |
 | `other voice` | said one, in a voice too far from yours | `voicy learn`, on this microphone |
 | `dropped` | starts with one, but goes on for too long | say it within 3 s |

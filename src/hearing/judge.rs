@@ -131,9 +131,13 @@ impl Judge {
             decide(&mut self.recognizer, &self.limits, &speech, None)
         });
         stats.decodings += 1;
-        let ask = decision.doubt != Doubt::PhraseUnfinished
+        let ask = segment.opens_with(&decision.said)
+            && decision.doubt != Doubt::PhraseUnfinished
             && !self.limits.enough(&decision, Moment::End);
-        decision.command.filter(|_| ask)
+        let command = decision.command.filter(|_| ask)?;
+        let whose = || self.voices.whose(speech.parts(&decision.said));
+        let voice = stats.steps.time_more("voiceprint", whose);
+        voice.obeyed().then_some(command)
     }
 
     /// Its start may be a command, missed.

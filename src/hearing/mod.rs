@@ -161,7 +161,9 @@ impl Ears {
             heard.noises = std::mem::take(&mut self.noises);
             match heard.outcome {
                 Outcome::Obeyed(_) => self.obeyed = Some(heard.decision.said.clone()),
-                Outcome::Unsure(command) => unsure = Some(command),
+                Outcome::Unsure(command) if heard.segment.opens_with(&heard.decision.said) => {
+                    unsure = Some(command);
+                }
                 _ => {}
             }
         }
@@ -391,6 +393,24 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_unsure_command_in_a_sentence_is_not_asked_about() {
+        let mut config = recordings_config();
+        config.min_confidence = 2.0;
+        let (word, command_said) = (recording("quoi"), recording("go-claude"));
+        let word: Vec<Frame> = word.into_iter().filter(loud).collect();
+        let sentence = |words| [word.repeat(words), from_speech(&command_said).to_vec()].concat();
+        let claude = command(&config, "go claude");
+        for (words, asked) in [(0, true), (2, false)] {
+            let said = sentence(words);
+            assert_eq!(
+                outcomes(&mut ears(&config), &said),
+                [Outcome::Unsure(claude)]
+            );
+            assert_eq!(!questions(&mut ears(&config), &said).is_empty(), asked);
+        }
+    }
+
     /// A fourth higher, and faster.
     fn by_another(speech: &[i16]) -> Vec<i16> {
         (speech.chunks(4))
@@ -411,6 +431,22 @@ mod tests {
             let mut ears = ears(&config);
             ears.obey_only(Voices::of(speeches));
             assert_eq!(outcomes(&mut ears, &recording("go-terminal")), [outcome]);
+        }
+    }
+
+    #[test]
+    fn only_the_voice_learnt_is_asked_before_the_end() {
+        let mut config = recordings_config();
+        config.min_confidence = 2.0;
+        let terminal = command(&config, "go terminal");
+        let speech = speeches(&recording("go-code")).concat();
+        for (learnt, at_the_end) in [(by_another(&speech), true), (speech, false)] {
+            let mut ears = ears(&config);
+            ears.obey_only(Voices::of(&[learnt]));
+            assert_eq!(
+                questions(&mut ears, &recording("go-terminal")),
+                [(terminal, at_the_end)]
+            );
         }
     }
 
