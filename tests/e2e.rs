@@ -633,19 +633,16 @@ fn desktop(address: &str, did: &Did, plasma: bool) -> zbus::Connection {
         did: did.clone(),
         scripts: 0,
     };
-    zbus::block_on(async {
-        let mut desktop = zbus::connection::Builder::address(address)?
-            .serve_at("/Scripting", scripting)?
-            .serve_at("/org/kde/osdService", Osd(did.clone()))?
-            .serve_at("/org/freedesktop/Notifications", Notifications(did.clone()))?
-            .name("org.kde.KWin")?
-            .name("org.freedesktop.Notifications")?;
-        if plasma {
-            desktop = desktop.name("org.kde.plasmashell")?;
-        }
-        desktop.build().await
-    })
-    .unwrap()
+    let mut desktop = zbus::connection::Builder::address(address)
+        .serve_at("/Scripting", scripting)
+        .serve_at("/org/kde/osdService", Osd(did.clone()))
+        .serve_at("/org/freedesktop/Notifications", Notifications(did.clone()))
+        .name("org.kde.KWin")
+        .name("org.freedesktop.Notifications");
+    if plasma {
+        desktop = desktop.name("org.kde.plasmashell");
+    }
+    zbus::block_on(desktop.build()).unwrap()
 }
 
 #[derive(Clone)]
@@ -732,7 +729,7 @@ impl Notifications {
         summary: &str,
         body: &str,
         _actions: Vec<String>,
-        _hints: BTreeMap<String, zbus::zvariant::OwnedValue>,
+        _hints: BTreeMap<String, zbus::OwnedVariant>,
         _timeout: i32,
     ) -> u32 {
         self.0.tell(format!("notify {summary}: {body}"));

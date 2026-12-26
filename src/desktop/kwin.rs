@@ -103,7 +103,7 @@ impl Kwin {
 
     async fn scripting<B>(&self, method: &str, body: &B) -> zbus::Result<zbus::Message>
     where
-        B: serde::Serialize + zbus::zvariant::DynamicType,
+        B: serde::Serialize + zbus::DynamicType,
     {
         self.call("/Scripting", "org.kde.kwin.Scripting", method, body)
             .await
@@ -117,7 +117,7 @@ impl Kwin {
         body: &B,
     ) -> zbus::Result<zbus::Message>
     where
-        B: serde::Serialize + zbus::zvariant::DynamicType,
+        B: serde::Serialize + zbus::DynamicType,
     {
         self.connection
             .call_method(Some("org.kde.KWin"), path, Some(interface), method, body)

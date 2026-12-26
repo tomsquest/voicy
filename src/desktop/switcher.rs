@@ -160,7 +160,7 @@ mod tests {
         });
         let notify = notify.recv_timeout(Duration::from_secs(5)).unwrap();
         let body = notify.body();
-        let fields: zbus::zvariant::Structure = body.deserialize().unwrap();
+        let fields: zbus::Structure = body.deserialize().unwrap();
         let text = |i: usize| fields.fields()[i].downcast_ref::<&str>().unwrap();
         assert_eq!(text(3), "Failed to launch voicy-test-no-such-app");
         assert_eq!(text(4), "no desktop file voicy-test-no-such-app.desktop");
