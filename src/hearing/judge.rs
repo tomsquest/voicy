@@ -87,12 +87,12 @@ impl Judge {
         stats.decodings += 1;
         let enough = self.limits.enough(&decision, moment);
         let answers = match moment {
-            Moment::Speech | Moment::Quiet | Moment::LongPause => {
+            Moment::Pause => enough,
+            Moment::End => true,
+            _ => {
                 let found = decision.command.filter(|_| enough);
                 self.eager.confirms(segment.speech, found)
             }
-            Moment::Pause => enough,
-            Moment::End => true,
         };
         if !answers {
             return None;
@@ -125,7 +125,6 @@ impl Judge {
         })
     }
 
-    /// The command to ask about before the end, unless it may be the start of another.
     pub fn question(&mut self, segment: &Segment, stats: &mut Stats) -> Option<usize> {
         let speech = Speech::new(&segment.samples, segment.spoken(), Some(&self.background));
         let decision = (stats.steps).time_more("decode", || {
@@ -188,11 +187,9 @@ impl Limits {
     /// The sooner, the surer it must be: the user may go on.
     fn enough(&self, decision: &Decision, moment: Moment) -> bool {
         let (worst, least) = match moment {
-            Moment::Speech | Moment::Quiet | Moment::LongPause => {
-                (Doubt::None, eager::MIN_CONFIDENCE)
-            }
             Moment::Pause => (Doubt::WordUnfinished, 0.0),
             Moment::End => (Doubt::PhraseUnfinished, 0.0),
+            _ => (Doubt::None, eager::MIN_CONFIDENCE),
         };
         let confident = |command: usize| decision.confidence >= Some(self.0[command].max(least));
         decision.doubt <= worst && decision.command.is_some_and(confident)

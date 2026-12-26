@@ -35,7 +35,6 @@ pub enum Moment {
     Quiet,
     /// Once per silence: a command may be over.
     Pause,
-    /// Once per silence too: a command is probably over.
     LongPause,
     End,
 }

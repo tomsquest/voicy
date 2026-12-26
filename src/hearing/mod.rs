@@ -93,10 +93,8 @@ pub struct Ears {
     judge: Judge,
     /// Of the command obeyed in the current speech, whose rest is ignored.
     obeyed: Option<Range<usize>>,
-    /// In the current speech.
     asked: Option<usize>,
-    /// Not given yet.
-    question: Option<usize>,
+    pending_question: Option<usize>,
     noises: Noises,
     stats: Stats,
 }
@@ -109,7 +107,7 @@ impl Ears {
             judge,
             obeyed: None,
             asked: None,
-            question: None,
+            pending_question: None,
             noises: Noises::default(),
             stats: Stats::default(),
         };
@@ -134,7 +132,7 @@ impl Ears {
         self.judge.forget();
         self.obeyed = None;
         self.asked = None;
-        self.question = None;
+        self.pending_question = None;
         self.noises = Noises::default();
     }
 
@@ -167,9 +165,10 @@ impl Ears {
                 _ => {}
             }
         }
-        if unsure.is_some() && unsure != self.asked {
-            self.asked = unsure;
-            self.question = unsure;
+        if let Some(command) = unsure
+            && self.asked.replace(command) != unsure
+        {
+            self.pending_question = unsure;
         }
         if ended {
             stats.sounds += 1;
@@ -180,9 +179,9 @@ impl Ears {
         heard
     }
 
-    /// The command to ask about, given once. It may still be obeyed, later in the speech.
-    pub fn question(&mut self) -> Option<usize> {
-        self.question.take()
+    /// The command may still be obeyed, later in the same speech.
+    pub fn take_question(&mut self) -> Option<usize> {
+        self.pending_question.take()
     }
 
     pub fn noises_left(&mut self) -> Option<Noises> {
@@ -221,6 +220,12 @@ mod tests {
     fn command(config: &Config, phrase: &str) -> usize {
         let phrases = config.phrases();
         phrases.iter().find(|(other, _)| other == phrase).unwrap().1
+    }
+
+    fn add_longer_command(config: &mut Config) {
+        let mut longer = config.commands[0].clone();
+        longer.trigger = vec!["go terminal claude".into()];
+        config.commands.push(longer);
     }
 
     fn loud(frame: &Frame) -> bool {
@@ -298,9 +303,7 @@ mod tests {
         for at_the_end in [false, true] {
             if at_the_end {
                 // It may be the start of another: obeyed once its segment ends.
-                let mut longer = config.commands[0].clone();
-                longer.trigger = vec!["go terminal claude".into()];
-                config.commands.push(longer);
+                add_longer_command(&mut config);
             }
             let (first, second) = (recording("go-terminal"), recording("go-claude"));
             let frames = until_its_end(&first).iter().chain(from_speech(&second));
@@ -352,12 +355,12 @@ mod tests {
         }
     }
 
-    /// And whether each came with the answer, at the end.
+    /// Each command asked about, and whether that was at the end.
     fn questions(ears: &mut Ears, recording: &[Frame]) -> Vec<(usize, bool)> {
         (recording.iter())
             .filter_map(|frame| {
                 let answered = ears.hear(frame).is_some();
-                Some((ears.question()?, answered))
+                Some((ears.take_question()?, answered))
             })
             .collect()
     }
@@ -380,9 +383,7 @@ mod tests {
     fn what_may_start_a_longer_command_is_asked_about_at_the_end() {
         let mut config = recordings_config();
         config.min_confidence = 2.0;
-        let mut longer = config.commands[0].clone();
-        longer.trigger = vec!["go terminal claude".into()];
-        config.commands.push(longer);
+        add_longer_command(&mut config);
         let terminal = command(&config, "go terminal");
         assert_eq!(
             questions(&mut ears(&config), &recording("go-terminal")),

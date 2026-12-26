@@ -52,7 +52,7 @@ pub fn listen(
             recorder.push(&frame);
         }
         let heard = ears.hear(&frame);
-        if let Some(command) = ears.question() {
+        if let Some(command) = ears.take_question() {
             desktop.show_unsure(command);
         }
         if let Some(mut heard) = heard {
