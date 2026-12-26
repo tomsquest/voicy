@@ -141,13 +141,8 @@ impl Ears {
         let stats = &mut self.stats;
         let (moment, segment) = (stats.steps).time_more("detect", || self.segmenter.push(frame))?;
         let ended = moment == Moment::End;
-        let mut unsure = None;
-        let mut heard = match segment.length() {
+        let heard = match segment.length() {
             _ if self.obeyed.is_some() => None,
-            Length::Command if moment == Moment::LongPause => {
-                unsure = self.judge.question(segment, stats);
-                None
-            }
             Length::Command => self.judge.answer(moment, segment, stats),
             _ if !ended => None,
             Length::Noise => {
@@ -157,20 +152,21 @@ impl Ears {
             }
             Length::Conversation => Some(self.judge.answer_conversation(segment, stats)),
         };
+        if let Some(heard) = &heard
+            && let Outcome::Unsure(command) = heard.outcome
+            && segment.opens_with(&heard.decision.said)
+            && self.asked != Some(command)
+        {
+            self.asked = Some(command);
+            self.pending_question = Some(command);
+        }
+        // At a long pause, only a question: the user may go on.
+        let mut heard = heard.filter(|_| moment != Moment::LongPause);
         if let Some(heard) = &mut heard {
             heard.noises = std::mem::take(&mut self.noises);
-            match heard.outcome {
-                Outcome::Obeyed(_) => self.obeyed = Some(heard.decision.said.clone()),
-                Outcome::Unsure(command) if heard.segment.opens_with(&heard.decision.said) => {
-                    unsure = Some(command);
-                }
-                _ => {}
+            if heard.obeyed().is_some() {
+                self.obeyed = Some(heard.decision.said.clone());
             }
-        }
-        if let Some(command) = unsure
-            && self.asked.replace(command) != unsure
-        {
-            self.pending_question = unsure;
         }
         if ended {
             stats.sounds += 1;
@@ -222,6 +218,12 @@ mod tests {
     fn command(config: &Config, phrase: &str) -> usize {
         let phrases = config.phrases();
         phrases.iter().find(|(other, _)| other == phrase).unwrap().1
+    }
+
+    fn never_sure_config() -> Config {
+        let mut config = recordings_config();
+        config.min_confidence = 2.0;
+        config
     }
 
     fn add_longer_command(config: &mut Config) {
@@ -329,8 +331,7 @@ mod tests {
 
     #[test]
     fn a_command_that_starts_a_speech_too_long_is_dropped() {
-        let mut config = recordings_config();
-        config.min_confidence = 2.0;
+        let config = never_sure_config();
         let (talk, said) = (recording("quoi"), recording("go-claude"));
         let loud_part = |recording: &[Frame]| {
             let end = recording.iter().rposition(loud).unwrap();
@@ -369,12 +370,10 @@ mod tests {
 
     #[test]
     fn an_unsure_command_is_asked_about_once_before_the_end() {
-        let mut config = recordings_config();
+        let config = recordings_config();
         let (claude, said) = (command(&config, "go claude"), recording("go-claude"));
         assert_eq!(questions(&mut ears(&config), &said), [], "sure");
-        // Never sure enough to obey.
-        config.min_confidence = 2.0;
-        let mut ears = ears(&config);
+        let mut ears = ears(&never_sure_config());
         for _ in 0..2 {
             assert_eq!(questions(&mut ears, &said), [(claude, false)]);
         }
@@ -383,8 +382,7 @@ mod tests {
 
     #[test]
     fn what_may_start_a_longer_command_is_asked_about_at_the_end() {
-        let mut config = recordings_config();
-        config.min_confidence = 2.0;
+        let mut config = never_sure_config();
         add_longer_command(&mut config);
         let terminal = command(&config, "go terminal");
         assert_eq!(
@@ -395,19 +393,17 @@ mod tests {
 
     #[test]
     fn an_unsure_command_in_a_sentence_is_not_asked_about() {
-        let mut config = recordings_config();
-        config.min_confidence = 2.0;
+        let config = never_sure_config();
         let (word, command_said) = (recording("quoi"), recording("go-claude"));
         let word: Vec<Frame> = word.into_iter().filter(loud).collect();
         let sentence = |words| [word.repeat(words), from_speech(&command_said).to_vec()].concat();
         let claude = command(&config, "go claude");
+        let mut ears = ears(&config);
         for (words, asked) in [(0, true), (2, false)] {
             let said = sentence(words);
-            assert_eq!(
-                outcomes(&mut ears(&config), &said),
-                [Outcome::Unsure(claude)]
-            );
-            assert_eq!(!questions(&mut ears(&config), &said).is_empty(), asked);
+            assert_eq!(!questions(&mut ears, &said).is_empty(), asked);
+            assert_eq!(outcomes(&mut ears, &said), [Outcome::Unsure(claude)]);
+            ears.forget();
         }
     }
 
@@ -436,8 +432,7 @@ mod tests {
 
     #[test]
     fn only_the_voice_learnt_is_asked_before_the_end() {
-        let mut config = recordings_config();
-        config.min_confidence = 2.0;
+        let config = never_sure_config();
         let terminal = command(&config, "go terminal");
         let speech = speeches(&recording("go-code")).concat();
         for (learnt, at_the_end) in [(by_another(&speech), true), (speech, false)] {

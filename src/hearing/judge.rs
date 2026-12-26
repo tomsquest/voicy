@@ -67,8 +67,8 @@ impl Judge {
         (stats.steps).time_more("follow", || self.recognizer.follow(&segment.samples));
         let look = match moment {
             Moment::Speech => self.eager.is_due(segment.speech) && self.recognizer.near_end(),
-            Moment::Quiet | Moment::LongPause => false,
-            Moment::Pause | Moment::End => true,
+            Moment::Quiet => false,
+            Moment::Pause | Moment::LongPause | Moment::End => true,
         };
         if !look {
             return None;
@@ -80,26 +80,35 @@ impl Judge {
         let mut steps = Steps::default();
         steps.add("silence", moment.silence());
 
-        let spoken = ended.then_some(&speech.spoken);
         let decision = stats.step(&mut steps, "decode", || {
-            decide(&mut self.recognizer, &self.limits, &speech, spoken)
+            let decision = self.recognizer.decide(speech.samples);
+            self.recognizer.surer(
+                decision,
+                || speech.cleaned(),
+                ended.then_some(&speech.spoken),
+                |decision| self.limits.enough(decision, Moment::End),
+            )
         });
         stats.decodings += 1;
         let enough = self.limits.enough(&decision, moment);
+        let sure = self.limits.enough(&decision, Moment::End);
         let answers = match moment {
-            Moment::Pause => enough,
-            Moment::End => true,
-            _ => {
+            Moment::Speech | Moment::Quiet => {
                 let found = decision.command.filter(|_| enough);
                 self.eager.confirms(segment.speech, found)
             }
+            Moment::Pause => enough,
+            Moment::LongPause => {
+                let unfinished = decision.doubt == Doubt::PhraseUnfinished;
+                decision.command.is_some() && !sure && !unfinished
+            }
+            Moment::End => true,
         };
         if !answers {
             return None;
         }
 
-        let sure = self.limits.enough(&decision, Moment::End);
-        let voice = if sure {
+        let voice = if sure || !ended {
             let whose = || self.voices.whose(speech.parts(&decision.said));
             stats.step(&mut steps, "voiceprint", whose)
         } else {
@@ -123,21 +132,6 @@ impl Judge {
             steps,
             noises: Noises::default(),
         })
-    }
-
-    pub fn question(&mut self, segment: &Segment, stats: &mut Stats) -> Option<usize> {
-        let speech = Speech::new(&segment.samples, segment.spoken(), Some(&self.background));
-        let decision = (stats.steps).time_more("decode", || {
-            decide(&mut self.recognizer, &self.limits, &speech, None)
-        });
-        stats.decodings += 1;
-        let ask = segment.opens_with(&decision.said)
-            && decision.doubt != Doubt::PhraseUnfinished
-            && !self.limits.enough(&decision, Moment::End);
-        let command = decision.command.filter(|_| ask)?;
-        let whose = || self.voices.whose(speech.parts(&decision.said));
-        let voice = stats.steps.time_more("voiceprint", whose);
-        voice.obeyed().then_some(command)
     }
 
     /// Its start may be a command, missed.
@@ -170,30 +164,15 @@ impl Judge {
     }
 }
 
-fn decide(
-    recognizer: &mut Recognizer,
-    limits: &Limits,
-    speech: &Speech,
-    spoken: Option<&Range<usize>>,
-) -> Decision {
-    let decision = recognizer.decide(speech.samples);
-    recognizer.surer(
-        decision,
-        || speech.cleaned(),
-        spoken,
-        |decision| limits.enough(decision, Moment::End),
-    )
-}
-
 struct Limits(Vec<f64>);
 
 impl Limits {
     /// The sooner, the surer it must be: the user may go on.
     fn enough(&self, decision: &Decision, moment: Moment) -> bool {
         let (worst, least) = match moment {
-            Moment::Pause => (Doubt::WordUnfinished, 0.0),
+            Moment::Speech | Moment::Quiet => (Doubt::None, eager::MIN_CONFIDENCE),
+            Moment::Pause | Moment::LongPause => (Doubt::WordUnfinished, 0.0),
             Moment::End => (Doubt::PhraseUnfinished, 0.0),
-            _ => (Doubt::None, eager::MIN_CONFIDENCE),
         };
         let confident = |command: usize| decision.confidence >= Some(self.0[command].max(least));
         decision.doubt <= worst && decision.command.is_some_and(confident)
