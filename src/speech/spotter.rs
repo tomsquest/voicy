@@ -20,21 +20,6 @@ const PHRASE_SOUNDS: usize = 7;
 const PHRASE_PER_SOUND: f32 = 2.0;
 const CONFIDENCE_AT_LIMIT: f32 = 0.6;
 
-/// In frames of 30 ms: the longest silence between two words, and how long a
-/// phrase lasts at most, by sound.
-const LONGEST_GAP: u8 = 10;
-const SLOWEST: usize = 6;
-/// Two phrases that start less than this apart, in frames, are heard in the
-/// same sounds.
-const SAME_START: usize = 3;
-/// In nats.
-const LOST_BEHIND: f32 = 60.0;
-/// The sounds before the end of a phrase from which it may be over: some are
-/// said, but not scored yet.
-const NEAR_END: u8 = 4;
-/// That of a phrase of 14 sounds.
-const NEAR_END_LIMIT: f32 = PHRASE_LIMIT + 7.0 * PHRASE_PER_SOUND;
-
 const NEVER: f32 = f32::NEG_INFINITY;
 /// Ends a chain of [`Progress::heard`].
 const NOTHING: u32 = u32::MAX;
@@ -82,10 +67,8 @@ struct Path {
     /// The worst word so far, relative to its limit.
     worst: f32,
     start: u32,
-    /// Its frames that aren't silence.
-    voiced: u32,
     /// Frames of the silence it is in.
-    quiet: u8,
+    quiet: u32,
 }
 
 const NO_PATH: Path = Path {
@@ -94,7 +77,6 @@ const NO_PATH: Path = Path {
     before_word: 0.0,
     worst: 0.0,
     start: 0,
-    voiced: 0,
     quiet: 0,
 };
 
@@ -177,18 +159,14 @@ impl Spotter {
             let (first, next) = node.scores;
             let mut stay = before[i];
             stay.score += scores[usize::from(next)] - best;
-            stay.quiet += u8::from(node.silence);
+            stay.quiet += u32::from(node.silence);
             let mut enter = self.entering(node, &before, progress.frame);
             enter.score += scores[usize::from(first)] - best;
-            let mut path = if stay.score >= enter.score {
+            progress.paths[i] = if stay.score >= enter.score {
                 stay
             } else {
                 enter
             };
-            path.voiced += u32::from(!node.silence);
-            let lost = path.score < -LOST_BEHIND
-                || (path.quiet > LONGEST_GAP && node.left > 0 && !node.from.is_empty());
-            progress.paths[i] = if lost { NO_PATH } else { path };
         }
         progress.frame += 1;
         if let Some(found) = self.found(progress)
@@ -211,10 +189,9 @@ impl Spotter {
         };
         let last = &self.nodes[from];
         let mut path = before[from];
-        path.quiet = u8::from(node.silence);
+        path.quiet = u32::from(node.silence);
         if last.from.is_empty() {
             path.start = frame;
-            path.voiced = 0;
             path.before_word = path.score;
         } else if !last.silence && (node.silence || node.word != last.word) {
             path = path.after_word(last);
@@ -256,7 +233,7 @@ impl Spotter {
                 .filter(|(node, _)| node.left == 0)
                 .max_by(|a, b| a.1.score.total_cmp(&b.1.score))
                 .map(|(node, path)| (node, *path))?;
-            if path.score == NEVER || path.voiced as usize > SLOWEST * phrase.sounds {
+            if path.score == NEVER {
                 return None;
             }
             // Short of the best path, maybe within a word.
@@ -272,18 +249,16 @@ impl Spotter {
                 phrase: i,
                 confidence: (1.0 - (1.0 - CONFIDENCE_AT_LIMIT) * mismatch * mismatch).max(0.0),
                 likelihood: path.score + path.cost,
-                said: path.start as usize..progress.frame as usize - usize::from(path.quiet),
+                said: path.start as usize..(progress.frame - path.quiet) as usize,
             })
         })
     }
 
-    /// Each phrase begun but not over, from about the frame `start`, and how
-    /// likely the sound is if it is this one.
-    pub fn begun(&self, progress: &Progress, start: usize) -> impl Iterator<Item = (usize, f32)> {
+    /// Each phrase begun but not over, and how likely the sound is if it is this one.
+    pub fn begun(&self, progress: &Progress) -> impl Iterator<Item = (usize, f32)> {
         self.phrases.iter().enumerate().map(move |(i, phrase)| {
             let likelihood = (self.paths(phrase, progress))
                 .filter(|(node, _)| node.left > 0 && !node.from.is_empty())
-                .filter(|(_, path)| (path.start as usize).abs_diff(start) <= SAME_START)
                 .map(|(_, path)| path.score + path.cost - progress.ahead)
                 .fold(NEVER, f32::max);
             (i, likelihood)
@@ -297,13 +272,6 @@ impl Spotter {
     ) -> impl Iterator<Item = (&'a Node, &'a Path)> + use<'a> {
         let nodes = phrase.nodes.clone();
         self.nodes[nodes.clone()].iter().zip(&progress.paths[nodes])
-    }
-
-    pub fn near_end(&self, progress: &Progress) -> bool {
-        let asked = self.phrases.last().map_or(0, |phrase| phrase.nodes.end);
-        (self.nodes[..asked].iter().zip(&progress.paths)).any(|(node, path)| {
-            node.left <= NEAR_END && path.score > -NEAR_END_LIMIT && path.worst <= 1.0
-        })
     }
 
     pub fn sounds(progress: &Progress) -> Vec<Vec<Sound>> {

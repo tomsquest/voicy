@@ -235,10 +235,6 @@ impl Recognizer {
         }
     }
 
-    pub fn near_end(&self) -> bool {
-        self.spotter.near_end(&self.hearing.progress)
-    }
-
     pub fn decide(&mut self, samples: &[i16]) -> Decision {
         self.follow(samples);
         self.decision(&self.ended_now())
@@ -326,7 +322,7 @@ impl Recognizer {
         let ending = self.spotter.ending(progress);
         let other = self.spotter.other(progress).max(ending);
         let longer = || {
-            (self.spotter.begun(progress, found.said.start))
+            (self.spotter.begun(progress))
                 .filter(|(other, _)| self.phrases[*other].1 != *command)
                 .any(|(other, likelihood)| {
                     found.likelihood - likelihood < LONGER_COMMAND_MARGIN
