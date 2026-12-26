@@ -1,5 +1,3 @@
-//! The command line: what it asks for, and its help.
-
 use std::path::PathBuf;
 
 use crate::config::Config;
@@ -56,7 +54,6 @@ Your voice and microphone:
     )
 }
 
-/// What a help is about: all, or one group of commands.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Topic {
     All,
@@ -85,7 +82,6 @@ impl Topic {
     }
 }
 
-/// What the command line asks for.
 #[derive(Debug, PartialEq)]
 pub enum Mode {
     Help(Topic),

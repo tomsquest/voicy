@@ -1,15 +1,11 @@
-//! The apps installed, as their desktop files describe them.
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::sys::files;
 
-/// An app's desktop file, read.
 pub struct App(String);
 
 impl App {
-    /// The app whose desktop file is `<id>.desktop`, the user's first.
     pub fn find(id: &str) -> Option<Self> {
         let path = application_dirs()
             .into_iter()
@@ -49,21 +45,18 @@ impl App {
     }
 }
 
-/// The class of the app's windows: its desktop file's, else its id.
 pub fn window_class(id: &str) -> String {
     App::find(id)
         .and_then(|app| app.key("StartupWMClass").map(str::to_owned))
         .unwrap_or_else(|| id.into())
 }
 
-/// An app a menu shows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Listed {
     pub id: String,
     pub name: String,
 }
 
-/// The apps a menu shows, by name.
 pub fn listed() -> Vec<Listed> {
     let mut apps = BTreeMap::new();
     for dir in application_dirs() {
@@ -89,7 +82,6 @@ pub fn listed() -> Vec<Listed> {
     listed
 }
 
-/// The apps whose id or name holds `part`, case ignored.
 pub fn matching<'a>(apps: &'a [Listed], part: &str) -> Vec<&'a Listed> {
     let part = part.to_lowercase();
     let holds = |text: &str| text.to_lowercase().contains(&part);
@@ -98,7 +90,6 @@ pub fn matching<'a>(apps: &'a [Listed], part: &str) -> Vec<&'a Listed> {
         .collect()
 }
 
-/// In the XDG data dirs, the user's first.
 fn application_dirs() -> Vec<PathBuf> {
     let system = std::env::var("XDG_DATA_DIRS")
         .ok()

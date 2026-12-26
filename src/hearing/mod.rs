@@ -1,7 +1,5 @@
-//! From sound to commands: what was heard, and whether to obey it.
-//!
-//! Nothing here acts, shows or writes anything: the microphone, `voicy replay` and
-//! the tests all go through the same [`Ears`], and get the same [`Heard`].
+//! Nothing here acts, shows or writes anything: the microphone, `voicy replay` and the
+//! tests all go through the same [`Ears`], and get the same [`Heard`].
 
 mod background;
 mod eager;
@@ -21,35 +19,29 @@ use crate::voice::{Obeyed, Voice, Voices};
 use judge::Judge;
 use segments::{Length, Moment, Segment, Segmenter};
 
-/// What to do of what was heard. A command is told by its index in the config.
+/// A command is told by its index in the config.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     Obeyed(usize),
-    /// Heard less surely than its `min_confidence`, or as well as another.
     Unsure(usize),
-    /// In another voice than the user's.
     OtherVoice(usize),
-    /// A command, that starts a speech too long.
+    /// A command that starts a speech too long.
     Dropped(usize),
     TooLong,
     NoMatch,
 }
 
-/// A speech, and all that voicy made of it.
 pub struct Heard {
     pub outcome: Outcome,
     pub decision: Decision,
     pub voice: Voice,
-    /// The speech until voicy answered it.
     pub segment: Segment,
-    /// What answering took, from the end of the speech.
     pub steps: Steps,
-    /// Those just before.
+    /// Since the last speech.
     pub noises: Noises,
 }
 
 impl Heard {
-    /// The command to do, if any.
     pub fn obeyed(&self) -> Option<usize> {
         match self.outcome {
             Outcome::Obeyed(command) => Some(command),
@@ -57,13 +49,11 @@ impl Heard {
         }
     }
 
-    /// Whether it was too long for a command: talk, which is nobody's business.
     pub fn is_conversation(&self) -> bool {
         matches!(self.outcome, Outcome::Dropped(_) | Outcome::TooLong)
     }
 }
 
-/// Speeches too short to be any: most of what the microphone hears.
 #[derive(Default, Clone, Copy)]
 pub struct Noises {
     pub count: usize,
@@ -77,24 +67,19 @@ impl Noises {
     }
 }
 
-/// What the ears heard so far, and what it took them.
 #[derive(Default)]
 pub struct Stats {
-    /// Speeches and noises.
     pub sounds: usize,
     pub noises: Noises,
     decodings: u32,
-    /// What each step took, all sounds together.
     pub steps: Steps,
 }
 
 impl Stats {
-    /// What a decoding took, on average.
     pub fn per_decoding(&self) -> Duration {
         self.steps.took("decode") / self.decodings.max(1)
     }
 
-    /// Runs a step of an answer: counted in the `answer`, and in all.
     fn step<T>(&mut self, answer: &mut Steps, name: &'static str, step: impl FnOnce() -> T) -> T {
         let (result, took) = timed(step);
         answer.add(name, took);
@@ -103,20 +88,16 @@ impl Stats {
     }
 }
 
-/// Listens frame by frame, for the commands of a config.
 pub struct Ears {
     segmenter: Segmenter,
     judge: Judge,
-    /// The samples of the command obeyed in the current speech, whose rest is
-    /// ignored.
+    /// Of the command obeyed in the current speech, whose rest is ignored.
     obeyed: Option<Range<usize>>,
-    /// Since the last speech.
     noises: Noises,
     stats: Stats,
 }
 
 impl Ears {
-    /// Obeys any voice. Also returns what is wrong with some phrases.
     pub fn new(model: &Arc<Model>, config: &Config) -> Result<(Self, Vec<String>), String> {
         let (judge, problems) = Judge::new(model, config)?;
         let ears = Self {
@@ -129,7 +110,6 @@ impl Ears {
         Ok((ears, problems))
     }
 
-    /// The phrases listened for, and the index of each one's command.
     pub fn phrases(&self) -> &[(String, usize)] {
         self.judge.phrases()
     }
@@ -138,12 +118,11 @@ impl Ears {
         self.judge.obey_only(voices);
     }
 
-    /// Gets used to how it sounds on `microphone`, and returns whom it obeys there.
     pub fn hear_through(&mut self, microphone: &Source) -> Obeyed {
         self.judge.hear_through(microphone)
     }
 
-    /// Forgets all it heard, but how the last commands sounded.
+    /// Keeps how the last commands sounded.
     pub fn forget(&mut self) {
         self.segmenter = Segmenter::default();
         self.judge.forget();
@@ -151,8 +130,6 @@ impl Ears {
         self.noises = Noises::default();
     }
 
-    /// Takes the next frame. Answers a command as soon as it is sure of it, anything
-    /// else at the end of the speech, and each speech once; noises are only counted.
     pub fn hear(&mut self, frame: &Frame) -> Option<Heard> {
         self.judge.hear_background(frame);
         let stats = &mut self.stats;
@@ -183,7 +160,6 @@ impl Ears {
         heard
     }
 
-    /// The noises since the last speech, when nothing comes after them.
     pub fn noises_left(&mut self) -> Option<Noises> {
         let noises = std::mem::take(&mut self.noises);
         (noises.count > 0).then_some(noises)
@@ -201,8 +177,6 @@ mod tests {
     use crate::sound::FRAME;
     use segments::speeches;
 
-    /// Ears as the user's, but for the voice. They need the French model: the first
-    /// run downloads it into ~/.cache/voicy, as voicy itself does.
     fn ears(config: &Config) -> Ears {
         Ears::new(&Model::load().unwrap(), config).unwrap().0
     }
@@ -214,30 +188,25 @@ mod tests {
             .collect()
     }
 
-    /// What each speech gave.
     fn outcomes<'f>(ears: &mut Ears, frames: impl IntoIterator<Item = &'f Frame>) -> Vec<Outcome> {
         let heard = hear_all(ears, frames);
         heard.iter().map(|heard| heard.outcome).collect()
     }
 
-    /// The index of the command that `phrase` asks for.
     fn command(config: &Config, phrase: &str) -> usize {
         let phrases = config.phrases();
         phrases.iter().find(|(other, _)| other == phrase).unwrap().1
     }
 
-    /// Whether the frame is well into a recording's speech.
     fn loud(frame: &Frame) -> bool {
         frame.iter().any(|&s| s.abs() > 1000)
     }
 
-    /// A recording without the silence before its speech.
     fn from_speech(recording: &[Frame]) -> &[Frame] {
         &recording[recording.iter().position(loud).unwrap() - 4..]
     }
 
-    /// A recording until its speech ends: no speech can follow it more closely, and
-    /// be another.
+    /// No speech can follow it more closely, and be another.
     fn until_its_end(recording: &[Frame]) -> &[Frame] {
         let mut segmenter = Segmenter::default();
         let ended = |frame| matches!(segmenter.push(frame), Some((Moment::End, _)));
@@ -293,7 +262,6 @@ mod tests {
         let heard = frames.find_map(|frame| ears.hear(frame)).unwrap();
         assert_eq!(heard.obeyed(), Some(command(&config, "go terminal")));
         assert!(frames.len() > 0, "before the end");
-        // Straight to the speech, then its trailing silence: the segment ends.
         let start = speech.iter().position(loud).unwrap();
         assert_eq!(outcomes(&mut ears, &speech[start..]), []);
         assert_eq!(ears.stats().sounds, 1);
@@ -332,7 +300,6 @@ mod tests {
     #[test]
     fn a_command_that_starts_a_speech_too_long_is_dropped() {
         let mut config = recordings_config();
-        // Never sure enough to obey.
         config.min_confidence = 2.0;
         let (talk, said) = (recording("quoi"), recording("go-claude"));
         let loud_part = |recording: &[Frame]| {
@@ -360,7 +327,7 @@ mod tests {
         }
     }
 
-    /// As another voice would say it: a fourth higher, and faster.
+    /// A fourth higher, and faster.
     fn by_another(speech: &[i16]) -> Vec<i16> {
         (speech.chunks(4))
             .flat_map(|four| four.iter().copied().take(3))
@@ -379,7 +346,6 @@ mod tests {
         ] {
             let mut ears = ears(&config);
             ears.obey_only(Voices::of(speeches));
-            // Said once, whatever the looks and pauses before the end.
             assert_eq!(outcomes(&mut ears, &recording("go-terminal")), [outcome]);
         }
     }

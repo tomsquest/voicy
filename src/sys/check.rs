@@ -1,6 +1,3 @@
-//! What `voicy doctor` tells of a part of voicy: each one knows what it needs, and
-//! checks it itself.
-
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
@@ -8,7 +5,6 @@ use std::path::Path;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {
     Ok,
-    /// voicy works, but not all of it.
     Warning,
     Problem,
 }
@@ -17,7 +13,6 @@ pub enum Level {
 pub struct Finding {
     pub level: Level,
     pub what: String,
-    /// What to do about it; empty if nothing.
     pub fix: String,
 }
 
@@ -41,7 +36,6 @@ fn finding(level: Level, what: impl Into<String>, fix: impl Into<String>) -> Fin
     }
 }
 
-/// A problem for each of these tools that isn't installed, with its fix.
 pub fn missing(tools: &[(&str, &str)]) -> Vec<Finding> {
     (tools.iter())
         .filter(|(name, _)| !on_path(name))
@@ -49,14 +43,12 @@ pub fn missing(tools: &[(&str, &str)]) -> Vec<Finding> {
         .collect()
 }
 
-/// Whether this user can run `name`, from the PATH.
 pub fn on_path(name: &str) -> bool {
     std::env::var_os("PATH")
         .is_some_and(|path| std::env::split_paths(&path).any(|dir| runnable(&dir.join(name))))
 }
 
-/// Whether this user, as the kernel sees it, may run `file`: its own bits and
-/// ACLs, not anyone's execute bit.
+/// As the kernel sees it: this user's own bits and ACLs, not anyone's execute bit.
 fn runnable(file: &Path) -> bool {
     file.is_file()
         && CString::new(file.as_os_str().as_bytes()).is_ok_and(|file| {

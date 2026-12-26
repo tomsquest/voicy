@@ -1,6 +1,3 @@
-//! The one voicy that runs: it holds a name on the session's D-Bus, so that no other
-//! starts, and says there whether it listens.
-
 use std::fmt::Display;
 
 use zbus::Connection;
@@ -11,10 +8,10 @@ use crate::desktop::bus::has_owner;
 
 const NAME: &str = "com.tomsquest.voicy";
 const OBJECT: &str = "/com/tomsquest/voicy";
-/// Named before it was only this: other versions of voicy ask each other.
+/// An old name, kept: other versions of voicy ask for it.
 const INTERFACE: &str = "com.tomsquest.voicy.Launcher";
 
-/// Holds the name until it is dropped, and every copy of its bus with it.
+/// The name is held until this is dropped, and every copy of its bus with it.
 pub struct Instance {
     bus: Connection,
 }
@@ -32,7 +29,6 @@ impl Answers {
 }
 
 impl Instance {
-    /// Fails if another voicy runs.
     pub fn claim() -> Result<Self, String> {
         Self::claim_on(Builder::session())
     }
@@ -61,7 +57,6 @@ impl Instance {
         &self.bus
     }
 
-    /// What [`state`] tells from now on.
     pub fn set_listening(&self, listening: bool) {
         let answers = self.bus.object_server().interface::<_, Answers>(OBJECT);
         if let Ok(answers) = zbus::block_on(answers) {
@@ -70,12 +65,10 @@ impl Instance {
     }
 }
 
-/// What voicy does, the service or not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
     NotRunning,
     Listening,
-    /// By the user, from the tray.
     Paused,
     NotListening,
 }
@@ -93,7 +86,6 @@ impl Display for State {
     }
 }
 
-/// Asks the voicy that runs.
 pub fn state() -> Result<State, String> {
     let listening = zbus::block_on(Connection::session())
         .and_then(|bus| listening_on(&bus))
@@ -111,7 +103,6 @@ pub fn state() -> Result<State, String> {
     })
 }
 
-/// None if no voicy runs.
 fn listening_on(bus: &Connection) -> zbus::Result<Option<bool>> {
     if !has_owner(bus, NAME)? {
         return Ok(None);

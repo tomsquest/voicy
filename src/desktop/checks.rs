@@ -1,6 +1,3 @@
-//! What `voicy doctor` says of the desktop: all that this module runs, opens or asks
-//! is checked here.
-
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -14,7 +11,6 @@ use crate::desktop::{browser, keyboard, notifier, opener};
 use crate::sys::check::{Finding, missing, ok, on_path, problem, warning};
 use crate::sys::plural;
 
-/// Whether voicy can work in this session.
 pub fn session(bus: &Connection) -> Vec<Finding> {
     let kwin = if is_there(bus, "org.kde.KWin") {
         match Kwin::new(bus.clone()).and_then(|kwin| kwin.ask("true")) {
@@ -38,8 +34,6 @@ pub fn session(bus: &Connection) -> Vec<Finding> {
     vec![kwin, tray]
 }
 
-/// Errors are desktop notifications; what a command does too, but on Plasma, which
-/// has a display for it.
 pub fn notifications(config: &Config, bus: &Connection) -> Vec<Finding> {
     let plasma = (config.notifications && notifier::on_plasma(bus))
         .then_some((PLASMA, "Plasma's on-screen display"));
@@ -58,7 +52,6 @@ pub fn notifications(config: &Config, bus: &Connection) -> Vec<Finding> {
         .collect()
 }
 
-/// What the config's actions need: apps, tools, a browser, a keyboard.
 pub fn actions(config: &Config) -> Vec<Finding> {
     let mut found = vec![];
     if config.any_action(|action| matches!(action, Action::Switch(_))) {
@@ -99,7 +92,6 @@ pub fn actions(config: &Config) -> Vec<Finding> {
     found
 }
 
-/// Each app a command switches to has a desktop file, for voicy to launch it.
 fn apps(config: &Config) -> Vec<Finding> {
     let wanted: BTreeSet<&str> = config
         .commands
@@ -131,8 +123,6 @@ fn apps(config: &Config) -> Vec<Finding> {
     found
 }
 
-/// The ids of the apps whose id or name holds the last part of `app`'s id:
-/// "org.mozilla.firefox" for "firefox".
 fn near<'a>(app: &str, installed: &'a [Listed]) -> Vec<&'a str> {
     let part = app.rsplit('.').next().unwrap_or(app);
     apps::matching(installed, part)
@@ -142,7 +132,7 @@ fn near<'a>(app: &str, installed: &'a [Listed]) -> Vec<&'a str> {
         .collect()
 }
 
-/// The package's rule, for who installed the binary.
+/// The package installs this rule: only who installed the binary needs it.
 fn uinput_fix() -> String {
     let rule = include_str!("../../packaging/60-voicy-uinput.rules")
         .lines()

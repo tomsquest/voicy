@@ -1,5 +1,3 @@
-//! Whether the user paused voicy, kept from one run to the next.
-
 use std::io::ErrorKind;
 use std::path::PathBuf;
 

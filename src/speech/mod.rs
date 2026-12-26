@@ -1,6 +1,5 @@
-//! Hears the config's phrases by their sounds: Vosk's French network scores each
-//! part of each phone, and voicy looks for the phrases among them. No list of
-//! words: any phrase that can be read, or written as it sounds, can be heard.
+//! Hears the config's phrases by their sounds: Vosk's French network scores each part
+//! of each phone, and voicy looks for the phrases among them, without a list of words.
 
 mod acoustic;
 mod ivector;
@@ -25,7 +24,6 @@ use spotter::{Progress, Spotter};
 use crate::download::Download;
 use crate::sys::files;
 
-/// Vosk's small French network, without its decoder.
 pub const FRENCH: Download = Download {
     name: "vosk-model-small-fr-0.22",
     extension: "zip",
@@ -33,27 +31,27 @@ pub const FRENCH: Download = Download {
     sha256: "cabf6180e177eb9b3a9a9d43a437bd5e549f3a7d09525e5d69a3fed787be12ad",
 };
 
-/// Below this confidence, a speech isn't a phrase, not even an unsure one.
-const LIKE_A_PHRASE: f32 = 0.3;
-/// The least likelihood, in nats, that tells a command from the second best.
-const MARGIN: f32 = 2.0;
-/// The same, from a longer command that may be being said: "kit code" is nearly
-/// the start of "kit copilote".
-const UNFINISHED: f32 = 5.0;
-/// The same, from another word whose last sound may be being said: "clo" starts
-/// "claude", and "close". More of it would miss commands.
-const LAST_SOUND: f32 = 1.0;
-/// How much likelier a French word one sound away must be, to have been said
-/// instead: "kit close", not "kit claude".
-const OTHER_WORD: f32 = 2.0;
+const MIN_PHRASE_CONFIDENCE: f32 = 0.3;
+// The margins are of likelihood, in nats.
 
-/// What a phrase heard may be instead, the worst last. Said to its end, it is no longer
-/// the start of anything.
+/// Over the second best command.
+const COMMAND_MARGIN: f32 = 2.0;
+/// Over a longer command that may be being said: "kit code" is nearly the start of "kit
+/// copilote".
+const LONGER_COMMAND_MARGIN: f32 = 5.0;
+/// Over another word whose last sound may be being said: "clo" starts "claude", and
+/// "close". From 1.5 on, it costs more commands and stops nothing else.
+const LAST_SOUND_MARGIN: f32 = 1.0;
+/// For a French word one sound away to have been said instead: "kit close", not "kit
+/// claude". At 4, 3 of 16 "kit close" pass: see docs/models-bench.md.
+const OTHER_WORD_MARGIN: f32 = 2.0;
+
+/// The worst last, for `Ord`.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Doubt {
     #[default]
     None,
-    /// A phrase nobody asked for, which only differs from it by its last sounds.
+    /// Another word, nobody's command, which only differs by its last sounds.
     WordUnfinished,
     /// The start of another command's.
     PhraseUnfinished,
@@ -63,21 +61,19 @@ pub enum Doubt {
 
 #[derive(Default)]
 pub struct Decision {
-    /// Index of the command asked for, maybe not surely.
     pub command: Option<usize>,
     /// The command best heard so far, whatever was said next.
     pub starts_with: Option<usize>,
     /// The command's phrase; else the sounds, in French letters; else nothing.
     pub heard: String,
-    /// The command's, from 0 to 1. Every `min_confidence` relies on its scale: 1 is a
-    /// perfect match, 0.6 the worst that is usual.
+    /// Every `min_confidence` relies on its scale: 1 is a perfect match, 0.6 the worst
+    /// that is usual.
     pub confidence: Option<f64>,
     pub doubt: Doubt,
-    /// The samples the phrase was said in.
+    /// In samples.
     pub said: Range<usize>,
 }
 
-/// The networks, loaded.
 pub struct Model {
     dir: PathBuf,
     mfcc: Mfcc,
@@ -87,7 +83,6 @@ pub struct Model {
 }
 
 impl Model {
-    /// Loads them, downloading them on first run.
     pub fn load() -> Result<Arc<Self>, String> {
         let dir = FRENCH.fetched()?;
         let network = || {
@@ -108,7 +103,6 @@ impl Model {
         }))
     }
 
-    /// The words of `phrase` whose sounds are only guessed from their letters.
     pub fn guessed(&self, phrase: &str) -> Result<Vec<String>, String> {
         let words: Vec<&str> = phrase.split(' ').collect();
         let lexicon = self.lexicon(&words)?;
@@ -119,7 +113,6 @@ impl Model {
             .collect())
     }
 
-    /// The sounds of `words`, said one way.
     fn sounds_of(&self, words: &str) -> Result<Vec<Sound>, String> {
         let words: Vec<&str> = words.split_whitespace().collect();
         if words.is_empty() {
@@ -138,26 +131,21 @@ impl Model {
         Lexicon::read(&self.dir, &self.parts, words)
     }
 
-    /// Of `samples`, every 10 ms.
     fn features(&self, samples: &[i16]) -> Vec<Features> {
         self.mfcc.frames(&louder(samples)).collect()
     }
 }
 
-/// Listens for the config's phrases, one speech at a time.
 pub struct Recognizer {
     model: Arc<Model>,
     spotter: Spotter,
-    /// Each phrase, and the index of its command.
     phrases: Vec<(String, usize)>,
-    /// Of the speech so far, every 10 ms.
+    /// Of the speech so far.
     features: Vec<Features>,
     hearing: Hearing,
-    /// To the last voices heard.
     adaptation: Adaptation,
 }
 
-/// Where the network and the search are in the speech.
 #[derive(Clone)]
 struct Hearing {
     memory: Memory,
@@ -165,8 +153,6 @@ struct Hearing {
 }
 
 impl Recognizer {
-    /// Listens for `phrases`. Also returns what is wrong with some: left out, for a
-    /// word that can't be read, or the same as another command's, once said.
     pub fn new(
         model: &Arc<Model>,
         phrases: &[(String, usize)],
@@ -235,12 +221,11 @@ impl Recognizer {
         Ok((recognizer, problems))
     }
 
-    /// The phrases it can hear, and the index of each one's command.
     pub fn phrases(&self) -> &[(String, usize)] {
         &self.phrases
     }
 
-    /// Takes the speech, 16 kHz mono, from its start to now.
+    /// `samples` are the whole speech, from its start.
     pub fn follow(&mut self, samples: &[i16]) {
         let new = self.features.len() * SHIFT;
         let voice = &self.adaptation.voice;
@@ -250,21 +235,17 @@ impl Recognizer {
         }
     }
 
-    /// Whether what was heard until now may be about to be a phrase.
     pub fn near_end(&self) -> bool {
         self.spotter.near_end(&self.hearing.progress)
     }
 
-    /// What the speech says, if it ends here. It may go on.
     pub fn decide(&mut self, samples: &[i16]) -> Decision {
         self.follow(samples);
         self.decision(&self.ended_now())
     }
 
-    /// `decision`, what [`Self::decide`] just gave, or a surer one: the speech is
-    /// heard again in each way left, until one is `enough`. That is with an ear for
-    /// its own voice, given `spoken`, its samples that aren't silence; and `cleaned`
-    /// of its noise, if there is any.
+    /// Hears the speech again until it is `enough`: with an ear for its own voice, then
+    /// `cleaned` of its noise.
     pub fn surer<'c>(
         &self,
         decision: Decision,
@@ -310,7 +291,6 @@ impl Recognizer {
         surest
     }
 
-    /// The speech followed, if it ends here.
     fn ended_now(&self) -> Progress {
         let voice = &self.adaptation.voice;
         self.ended(self.hearing.clone(), self.features.last(), voice)
@@ -326,7 +306,7 @@ impl Recognizer {
 
     fn decision(&self, progress: &Progress) -> Decision {
         let command_of = |found: &spotter::Found| self.phrases[found.phrase].1;
-        let like_a_phrase = |found: &spotter::Found| found.confidence >= LIKE_A_PHRASE;
+        let like_a_phrase = |found: &spotter::Found| found.confidence >= MIN_PHRASE_CONFIDENCE;
         let passed = progress.passed.as_ref();
         let starts_with = passed.filter(|found| like_a_phrase(found)).map(command_of);
         let Some(found) = self.spotter.found(progress).filter(like_a_phrase) else {
@@ -349,22 +329,24 @@ impl Recognizer {
             (self.spotter.begun(progress, found.said.start))
                 .filter(|(other, _)| self.phrases[*other].1 != *command)
                 .any(|(other, likelihood)| {
-                    found.likelihood - likelihood < UNFINISHED
+                    found.likelihood - likelihood < LONGER_COMMAND_MARGIN
                         || starts_with_words(&self.phrases[other].0, phrase)
                 })
         };
-        let doubt = if found.likelihood - second < MARGIN || other - found.likelihood > OTHER_WORD {
+        let doubt = if found.likelihood - second < COMMAND_MARGIN
+            || other - found.likelihood > OTHER_WORD_MARGIN
+        {
             Doubt::Ambiguous
         } else if longer() {
             Doubt::PhraseUnfinished
-        } else if found.likelihood - ending < LAST_SOUND {
+        } else if found.likelihood - ending < LAST_SOUND_MARGIN {
             Doubt::WordUnfinished
         } else {
             Doubt::None
         };
         let confidence = match doubt {
             // The least there is: hearing it again may tell.
-            Doubt::Ambiguous => LIKE_A_PHRASE,
+            Doubt::Ambiguous => MIN_PHRASE_CONFIDENCE,
             _ => found.confidence,
         };
         Decision {
@@ -377,8 +359,7 @@ impl Recognizer {
         }
     }
 
-    /// How what the user says between the words `before` and `after` sounds in each of
-    /// `takes`, as a phrase may write it: `/ʒitʃat/`. Nothing for a take without any.
+    /// As a phrase may write it: `/ʒitʃat/`.
     pub fn spelled(
         &mut self,
         (before, after): (&str, &str),
@@ -401,7 +382,6 @@ impl Recognizer {
         Ok(spelled)
     }
 
-    /// The sounds in a speech of its own, whatever it means.
     fn sounds_in(&mut self, speech: &[i16]) -> Vec<Sound> {
         self.end(0..0);
         self.follow(speech);
@@ -410,13 +390,12 @@ impl Recognizer {
         sounds
     }
 
-    /// Forgets how the last voices sounded: the microphone changed.
     pub fn forget_voice(&mut self) {
         self.adaptation = self.model.extractor.start();
     }
 
-    /// The speech is over: forgets it, but how it sounded in these samples, for
-    /// voicy to hear the next ones better. Only the user's: those of a command.
+    /// Gets used to how the samples `spoken` sound. Only the user's: those of a
+    /// command.
     pub fn end(&mut self, spoken: Range<usize>) {
         self.hearing = Hearing::new(&self.spotter);
         let spoken = within(&self.features, spoken);
@@ -425,7 +404,6 @@ impl Recognizer {
     }
 }
 
-/// Leaves out of `ending` the last words that make one of these `phrases`.
 fn leave_out(phrases: &[spotter::Words], ending: &mut spotter::Words) {
     let Some((last, before)) = ending.split_last_mut() else {
         return;
@@ -436,24 +414,20 @@ fn leave_out(phrases: &[spotter::Words], ending: &mut spotter::Words) {
     }
 }
 
-/// Whether two phrases may be said the same way.
 fn sound_alike(a: &[Vec<Vec<Sound>>], b: &[Vec<Vec<Sound>>]) -> bool {
     let word_alike = |(a, b): (&Vec<_>, &Vec<_>)| a.iter().any(|way| b.contains(way));
     a.len() == b.len() && a.iter().zip(b).all(word_alike)
 }
 
-/// Whether `word` is said as `way` is, but for the end.
 fn same_start(way: &[Sound], word: &[Sound]) -> bool {
     word.starts_with(&way[..way.len() - 1])
 }
 
-/// Whether `text` is `start`, or goes on with another word.
 fn starts_with_words(text: &str, start: &str) -> bool {
     text.strip_prefix(start)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
 }
 
-/// The `features` of these samples.
 fn within(features: &[Features], samples: Range<usize>) -> &[Features] {
     let last = features.len();
     &features[(samples.start / SHIFT).min(last)..(samples.end / SHIFT).min(last)]
@@ -487,7 +461,6 @@ impl Hearing {
     }
 }
 
-/// Need the French model, as the tests of the whole pipeline.
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,12 +1,9 @@
-//! Reads Kaldi's and `OpenFst`'s binary files: tokens, then values.
-
 use std::path::Path;
 
 use crate::sys::files;
 
 pub type Read<T> = Result<T, String>;
 
-/// The numbers in the file at `path`, written as text.
 pub fn numbers(path: &Path) -> Read<Vec<f32>> {
     Ok((files::read(path)?.split_whitespace())
         .filter_map(|x| x.parse().ok())
@@ -18,19 +15,18 @@ pub struct Reader<'a> {
     at: usize,
 }
 
-/// Values in rows, one after the other.
 pub struct Table {
     pub cols: usize,
     pub values: Vec<f32>,
 }
 
-/// The sizes of an FST.
 pub struct Header {
     pub start: usize,
     pub states: usize,
     pub arcs: usize,
 }
 
+/// `OpenFst`'s magic numbers.
 const FST: u32 = 2_125_659_606;
 const SYMBOLS: u32 = 2_125_658_996;
 
@@ -39,12 +35,11 @@ impl<'a> Reader<'a> {
         Self { data, at: 0 }
     }
 
-    /// Of a file that holds a single value, after the mark of a binary file.
+    /// Skips the mark of a binary file.
     pub fn of_value(data: &'a [u8]) -> Self {
         Self { data, at: 2 }
     }
 
-    /// Goes right after the next `token`.
     pub fn seek(&mut self, token: &str) -> Read<()> {
         let token = format!("{token} ");
         let next = self.data[self.at..]
@@ -63,7 +58,7 @@ impl<'a> Reader<'a> {
         Ok(*bytes)
     }
 
-    /// An integer, or a size, after the byte that says its width.
+    /// After the byte that says its width.
     pub fn sized(&mut self) -> Read<usize> {
         let [width] = self.bytes()?;
         if width != 4 {
@@ -77,8 +72,7 @@ impl<'a> Reader<'a> {
         Ok(f64::from_le_bytes(self.bytes()?) as f32)
     }
 
-    /// A vector, as a single row, a matrix, or a packed symmetric matrix: the
-    /// lower triangle's rows.
+    /// A packed symmetric matrix gives the lower triangle's rows.
     pub fn table(&mut self) -> Read<Table> {
         let kind: [u8; 3] = self.bytes()?;
         let (rows, cols) = match kind[1] {
@@ -99,7 +93,6 @@ impl<'a> Reader<'a> {
         Ok(Table { cols, values })
     }
 
-    /// The table after `token`.
     pub fn table_at(&mut self, token: &str) -> Read<Table> {
         self.seek(token)?;
         self.table()
@@ -136,7 +129,6 @@ impl<'a> Reader<'a> {
         })
     }
 
-    /// Each symbol, and its number.
     pub fn symbols(&mut self) -> Read<Vec<(&'a str, usize)>> {
         self.magic(SYMBOLS)?;
         let _name_available = (self.text()?, self.long()?);
@@ -145,10 +137,8 @@ impl<'a> Reader<'a> {
             .collect()
     }
 
-    /// How unlikely each word is, whatever the words before, by its number: the
-    /// opposite of a logarithm, infinite for a number that is no word's. After the
-    /// symbols of a language model in `OpenFst`'s n-gram format, whose first context
-    /// is the empty one.
+    /// By word number, infinite for a number that is no word's. To call after
+    /// [`Self::symbols`]: `OpenFst`'s n-gram format puts the empty context first.
     pub fn unlikeliness(&mut self) -> Read<Vec<f32>> {
         let [contexts, words, finals] = [self.long_size()?, self.long_size()?, self.long_size()?];
         let bits = |count: usize| count.div_ceil(64) * 8;

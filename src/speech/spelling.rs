@@ -1,6 +1,5 @@
-//! From letters to sounds: French spelling rules, for the words the model
-//! doesn't know, such as names and made-up words, and how the usual apps' names
-//! are really said. And back, for the user to read what was heard.
+//! French spelling rules, for the words the model doesn't know, and how the usual apps'
+//! names are really said. And back, for the user to read what was heard.
 
 use super::lexicon::{SYMBOLS, Sound, symbol};
 
@@ -38,7 +37,6 @@ const KNOWN: &[(&str, &str)] = &[
     ("zoom", "zum"),
 ];
 
-/// Letters alone, and digits.
 const NAMED: &str = "a:a b:be c:se d:de e:ø f:ɛf g:ʒe h:aʃ i:i j:ʒi k:ka l:ɛl m:ɛm n:ɛn o:o p:pe \
     q:ky r:ɛʁ s:ɛs t:te u:y v:ve w:dublve x:iks y:igʁɛk z:zɛd \
     0:zeʁo 1:œ̃ 2:dø 3:tʁwa 4:katʁ 5:sɛ̃k 6:sis 7:sɛt 8:ɥit 9:nœf";
@@ -233,7 +231,6 @@ fn vowel(letter: char) -> bool {
     "aàâeéèêëiîïoôöœuùûüy".contains(letter)
 }
 
-/// The sounds written in IPA. None if one isn't French.
 fn sounds(ipa: &str) -> Option<Vec<Sound>> {
     let mut sounds = vec![];
     let mut rest = ipa;
@@ -270,8 +267,6 @@ fn sounds(ipa: &str) -> Option<Vec<Sound>> {
     (!sounds.is_empty()).then_some(sounds)
 }
 
-/// The ways to say `word`, which the model says in these `ways`, if it knows
-/// it. None at all if it can't be read.
 pub fn ways(word: &str, ways: Option<&Vec<Vec<Sound>>>) -> Vec<Vec<Sound>> {
     if let Some(ipa) = spelled_out(word) {
         return sounds(ipa).into_iter().collect();
@@ -295,13 +290,11 @@ pub fn ways(word: &str, ways: Option<&Vec<Vec<Sound>>>) -> Vec<Vec<Sound>> {
     unique
 }
 
-/// Whether voicy knows how it is said, the model or not.
 pub fn is_sure(word: &str) -> bool {
     spelled_out(word).is_some_and(|ipa| sounds(ipa).is_some())
         || KNOWN.iter().any(|(known, _)| *known == word)
 }
 
-/// The sounds between the slashes of `/bugi/`.
 fn spelled_out(word: &str) -> Option<&str> {
     word.strip_prefix('/')?.strip_suffix('/')
 }
@@ -315,8 +308,7 @@ fn without_schwa(way: &[Sound]) -> Option<Vec<Sound>> {
     (speakable && shorter.len() < way.len()).then_some(shorter)
 }
 
-/// How a word may be read. Its digits are said apart from its letters:
-/// "office365".
+/// Digits are said apart from letters: "office365".
 fn read(word: &str) -> Vec<Vec<Sound>> {
     let letters: Vec<char> = word.chars().filter(|c| !"-'’.".contains(*c)).collect();
     let parts: Vec<_> = (letters.chunk_by(|a, b| a.is_numeric() == b.is_numeric()))
@@ -338,7 +330,6 @@ fn read(word: &str) -> Vec<Vec<Sound>> {
         .collect()
 }
 
-/// In French, with its last consonants or not, then in an English way.
 fn read_part(letters: &[char]) -> Vec<Vec<Sound>> {
     let name_of = |letter: char| {
         (NAMED.split_whitespace())
@@ -434,8 +425,7 @@ fn by_rules(letters: &[char], english: bool, whole: bool) -> Option<String> {
     Some(sounds)
 }
 
-/// What was said between `before` and `after` in `heard`, where they may have
-/// been heard a little otherwise.
+/// Both may have been heard a little otherwise.
 pub fn between<'a>(before: &[Sound], heard: &'a [Sound], after: &[Sound]) -> &'a [Sound] {
     /// The end of the start of `heard` most like `sounds`.
     fn end_of(sounds: &[Sound], heard: &[Sound]) -> usize {
@@ -458,13 +448,11 @@ pub fn between<'a>(before: &[Sound], heard: &'a [Sound], after: &[Sound]) -> &'a
     &rest[..rest.len() - end_of(&reversed(after), &reversed(rest))]
 }
 
-/// The sounds as IPA.
 pub fn ipa(way: &[Sound]) -> String {
     way.iter().map(|&sound| symbol(sound)).collect()
 }
 
-/// The sounds of a word in French letters: "goklode". Read again, they nearly always
-/// give the same sounds, or ones hard to tell from them.
+/// Read again, they nearly always give the same sounds, or ones hard to tell from them.
 pub fn letters(way: &[Sound]) -> String {
     let mut text = String::new();
     let mut rest = way;
@@ -500,7 +488,6 @@ pub fn letters(way: &[Sound]) -> String {
     text
 }
 
-/// The letters of `sound` between these others, "" for none.
 fn in_place(before: &str, sound: &'static str, next: &str, after: &str) -> &'static str {
     let last = next.is_empty();
     // With an "n" or an "m", they may be read as a nasal vowel.
@@ -550,7 +537,6 @@ fn is_oral(sound: &str) -> bool {
     )
 }
 
-/// Whether its letters start with a vowel.
 fn is_open(sound: &str) -> bool {
     is_oral(sound) || is_nasal(sound) || matches!(sound, "j" | "w" | "ɥ")
 }

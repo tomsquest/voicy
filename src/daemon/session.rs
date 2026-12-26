@@ -1,6 +1,3 @@
-//! One listening session: from the microphone to the ears, and from what they heard
-//! to the desktop, the log and the recordings.
-
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -19,8 +16,6 @@ use crate::speech::Model;
 use crate::sys::{plural, usage, warn};
 use crate::voice::{Obeyed, Voices};
 
-/// Listens on the microphone until a request interrupts it: loads the config and the
-/// networks, and frees them when done.
 pub fn listen(
     config: &Path,
     bus: &Connection,
@@ -70,7 +65,6 @@ pub fn listen(
     ended
 }
 
-/// The networks, loaded, and obeying the voices learnt.
 fn ears(config: &Config, alerts: &Alerts) -> Result<Ears, String> {
     let started = Instant::now();
     let (mut ears, problems) = Ears::new(&Model::load()?, config)?;
@@ -80,7 +74,7 @@ fn ears(config: &Config, alerts: &Alerts) -> Result<Ears, String> {
         // Rather any voice than none: voicy must listen.
         Err(message) => alerts.any_voice(&message),
     }
-    // What only loading took: half of it.
+    // Half of the memory, which only loading needed.
     usage::release_memory();
     eprintln!(
         "voicy {}: {}, loaded in {:.1} s",
@@ -91,7 +85,6 @@ fn ears(config: &Config, alerts: &Alerts) -> Result<Ears, String> {
     Ok(ears)
 }
 
-/// Goes on without it, if it can't record.
 fn recorder(dir: PathBuf) -> Option<Recorder> {
     let shown = dir.display().to_string();
     Recorder::new(dir)
@@ -111,7 +104,7 @@ fn hear_through(ears: &mut Ears, microphone: &Source) {
     }
 }
 
-/// Shows a command, then does it: the user sees at once that voicy heard.
+/// Shown first: the user sees at once that voicy heard.
 fn respond(heard: &mut Heard, desktop: &Desktop) {
     match heard.outcome {
         Outcome::Obeyed(command) => {

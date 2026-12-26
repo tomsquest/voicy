@@ -1,8 +1,5 @@
-//! What Vosk's graph knows of French: the sounds of each word, which sounds
-//! follow which, and which of the network's scores are about each.
-//!
-//! The graph is an FST from the parts of phones to words: its lexicon is each
-//! path from its start to the end of a word.
+//! What Vosk's graph knows of French. It is an FST from the parts of phones to words:
+//! its lexicon is each path from its start to the end of a word.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -10,9 +7,9 @@ use std::path::Path;
 use super::kaldi::{Read, Reader};
 use crate::sys::files;
 
-/// A sound, whatever its place in a word: its index in [`SYMBOLS`].
+/// Whatever its place in a word: its index in [`SYMBOLS`].
 pub type Sound = u8;
-/// The model's sounds, in its order. Some stand for two it doesn't tell apart.
+/// In the model's order. Some stand for two it doesn't tell apart.
 pub const SYMBOLS: [&str; 36] = [
     "u", "i", "œ̃", "t", "ɔ̃", "x", "z", "f", "p", "ɛ̃", "ø", "ɔ", "j", "a", "k", "l", "d", "b", "w",
     "g", "œ", "ʒ", "ʃ", "ə", "v", "ŋ", "s", "n", "ʁ", "ɑ̃", "ɛ", "y", "ɥ", "e", "m", "o",
@@ -24,23 +21,20 @@ pub type Phone = u8;
 pub const PHONES: usize = 154;
 pub const SILENCE: Phone = 1;
 const NOISE: Phone = 10;
-/// The phones up to this one are no sound of a word.
-const NO_SOUND: Phone = 10;
+const LAST_NO_SOUND: Phone = 10;
 
-/// Sounds often said one for the other.
 const ALIKE: [&[&str]; 4] = [&["o", "ɔ"], &["e", "ɛ"], &["ø", "œ", "ə"], &["ɛ̃", "œ̃"]];
 
-/// A word more unlikely than this, in nats, is never said: one of a million.
-const RARE: f32 = 14.0;
+/// In nats: a word in a million. Rarer ones are never said.
+const RARE_WORD_COST: f32 = 14.0;
 
-/// How likely a silence, a noise and a word are after a word.
-const SILENCES: f32 = 0.2;
-const NOISES: f32 = 0.02;
-const WORDS: f32 = 0.78;
+/// After a word.
+const SILENCE_PROBABILITY: f32 = 0.2;
+const NOISE_PROBABILITY: f32 = 0.02;
+const WORD_PROBABILITY: f32 = 0.78;
 
-/// The scores of a phone's first frame, and of its next ones.
+/// Of a phone's first frame, and of its next ones.
 pub type Scores = (u16, u16);
-/// The phone and the scores of each part of the graph.
 pub type Parts = Vec<(Phone, Scores)>;
 
 fn phones() -> impl Iterator<Item = Phone> {
@@ -52,10 +46,8 @@ pub fn symbol(sound: Sound) -> &'static str {
 }
 
 pub struct Lexicon {
-    /// The ways to say each of the words asked for.
     pub words: HashMap<String, Vec<Vec<Sound>>>,
-    /// The sounds of the French words, but the rare ones, on end, and where each
-    /// word ends.
+    /// On end, without the rare ones, and where each word ends.
     french: (Vec<Sound>, Vec<usize>),
     /// By [`pair`] of phones, for those the graph has.
     scores: Vec<Option<Scores>>,
@@ -63,7 +55,6 @@ pub struct Lexicon {
     costs: Vec<f32>,
 }
 
-/// Where a sound is in its word: the first, the last, inside, or alone.
 pub fn placed(sounds: &[Sound]) -> impl Iterator<Item = Phone> {
     let last = sounds.len() - 1;
     sounds.iter().enumerate().map(move |(i, sound)| {
@@ -73,20 +64,20 @@ pub fn placed(sounds: &[Sound]) -> impl Iterator<Item = Phone> {
             _ if i == last => 1,
             _ => 2,
         };
-        NO_SOUND + 1 + 4 * sound + place
+        LAST_NO_SOUND + 1 + 4 * sound + place
     })
 }
 
 pub fn sound(phone: Phone) -> Option<Sound> {
-    Some(phone.checked_sub(NO_SOUND + 1)? / 4)
+    Some(phone.checked_sub(LAST_NO_SOUND + 1)? / 4)
 }
 
 pub fn starts_word(phone: Phone) -> bool {
-    phone <= NO_SOUND || matches!((phone - NO_SOUND - 1) % 4, 0 | 3)
+    phone <= LAST_NO_SOUND || matches!((phone - LAST_NO_SOUND - 1) % 4, 0 | 3)
 }
 
 pub fn ends_word(phone: Phone) -> bool {
-    phone <= NO_SOUND || matches!((phone - NO_SOUND - 1) % 4, 1 | 3)
+    phone <= LAST_NO_SOUND || matches!((phone - LAST_NO_SOUND - 1) % 4, 1 | 3)
 }
 
 fn pair(last: Phone, phone: Phone) -> usize {
@@ -107,7 +98,7 @@ fn one_apart(a: &[Sound], b: &[Sound]) -> Option<(Option<Sound>, Option<Sound>)>
     }
 }
 
-/// Whether this difference between two words is easily not heard, or not made.
+/// Easily not heard, or not made.
 pub fn is_slight((a, b): (Option<Sound>, Option<Sound>)) -> bool {
     match (a.map(symbol), b.map(symbol)) {
         (Some(a), Some(b)) => ALIKE
@@ -117,7 +108,6 @@ pub fn is_slight((a, b): (Option<Sound>, Option<Sound>)) -> bool {
     }
 }
 
-/// The model's graph: its arcs, from each state.
 struct Graph {
     arcs: Vec<Step>,
     states: Vec<std::ops::Range<usize>>,
@@ -125,13 +115,11 @@ struct Graph {
 }
 
 struct Step {
-    /// The phone it starts, and its scores; None for a step without sound.
     phone: Option<(Phone, Scores)>,
     word: usize,
     to: usize,
 }
 
-/// From the network's file, `final.mdl`.
 pub fn parts(model: &[u8]) -> Read<Parts> {
     let model = &mut Reader::new(model);
     model.seek("<Tuples>")?;
@@ -196,7 +184,6 @@ impl Graph {
             .filter(|arc| arc.word != usize::MAX)
     }
 
-    /// Calls `each` with every word's number and phones.
     fn words(&self, mut each: impl FnMut(usize, &[Phone])) {
         let mut phones: Vec<Phone> = vec![];
         let mut paths = vec![(self.start, 0, 0, None)];
@@ -219,7 +206,7 @@ impl Graph {
                 if word != 0 && last.is_some_and(ends_word) {
                     let length = phones.len();
                     phones.extend(phone);
-                    if phones[0] > NO_SOUND {
+                    if phones[0] > LAST_NO_SOUND {
                         each(word, &phones);
                     }
                     phones.truncate(length);
@@ -230,7 +217,6 @@ impl Graph {
         }
     }
 
-    /// The scores of each phone after another.
     fn scores(&self) -> Vec<Option<Scores>> {
         let mut scores = vec![None; (PHONES + 1) * (PHONES + 1)];
         let mut seen = vec![[0_u64; PHONES / 64 + 1]; self.states.len()];
@@ -255,7 +241,6 @@ impl Graph {
 }
 
 impl Lexicon {
-    /// From the model's directory, with only the pronunciations of `words`.
     pub fn read(dir: &Path, parts: &Parts, words: &[&str]) -> Read<Self> {
         // One file after the other: they are large.
         let (asked, unlikeliness) = {
@@ -281,7 +266,10 @@ impl Lexicon {
                 pairs[pair(near[0], near[1])] += 1.0;
             }
             let sounds = phones.iter().filter_map(|&phone| sound(phone));
-            if unlikeliness.get(number).is_some_and(|&cost| cost < RARE) {
+            if unlikeliness
+                .get(number)
+                .is_some_and(|&cost| cost < RARE_WORD_COST)
+            {
                 french.extend(sounds.clone());
                 ends.push(french.len());
             }
@@ -301,10 +289,9 @@ impl Lexicon {
         })
     }
 
-    /// The French words one sound away from a word said in one of these `ways`: what
-    /// the user may have said instead of it. Not the rare ones, which would only stop
-    /// commands: "classed" for "claude". None for a word too short to be told
-    /// from so many: "j", "la".
+    /// One sound away from a word said in one of these `ways`. Not the rare ones, which
+    /// would only stop commands: "classed" for "claude". None for a word too short to
+    /// be told from so many: "j", "la".
     pub fn neighbours(&self, ways: &[Vec<Sound>]) -> Vec<Vec<Sound>> {
         if ways.iter().any(|way| way.len() < 3) {
             return vec![];
@@ -327,16 +314,14 @@ impl Lexicon {
         found
     }
 
-    /// How unlikely `phone` is after `last`: the opposite of a logarithm.
     pub fn cost(&self, last: Phone, phone: Phone) -> f32 {
         self.costs[pair(last, phone)]
     }
 
-    /// Those of `phone` after `last`: at another place in a word, if the graph
-    /// doesn't have them there.
+    /// At another place in a word, if the graph doesn't have them there.
     pub fn scores(&self, last: Phone, phone: Phone) -> Option<Scores> {
         let anywhere = |phone: Phone| {
-            let any = sound(phone).map(|sound| NO_SOUND + 1 + 4 * sound);
+            let any = sound(phone).map(|sound| LAST_NO_SOUND + 1 + 4 * sound);
             std::iter::once(phone).chain(any.into_iter().flat_map(|first| first..first + 4))
         };
         (anywhere(phone))
@@ -345,7 +330,6 @@ impl Lexicon {
             .find_map(|(last, phone)| self.scores[pair(last, phone)])
     }
 
-    /// Each pair of phones the graph has, that any speech may be made of.
     pub fn pairs(&self) -> impl Iterator<Item = (Phone, Phone, Scores)> {
         // Some silences and noises are the same.
         let one_of_each = |phone: &Phone| !(SILENCE + 1..NOISE).contains(phone);
@@ -356,24 +340,23 @@ impl Lexicon {
     }
 }
 
-/// From how many times each phone follows another in the words.
 fn costs(pairs: &[f32]) -> Vec<f32> {
     let mut costs = vec![f32::INFINITY; pairs.len()];
-    let starts: f32 = (phones().filter(|&p| p > NO_SOUND && starts_word(p)))
+    let starts: f32 = (phones().filter(|&p| p > LAST_NO_SOUND && starts_word(p)))
         .map(|p| pairs[pair(0, p)])
         .sum();
     for last in phones() {
-        let nexts = || phones().filter(|&p| p > NO_SOUND && !starts_word(p));
+        let nexts = || phones().filter(|&p| p > LAST_NO_SOUND && !starts_word(p));
         let sum: f32 = nexts().map(|p| pairs[pair(last, p)]).sum();
         for phone in phones() {
             let likely = if !ends_word(last) {
                 pairs[pair(last, phone)] / sum
             } else if phone == SILENCE {
-                SILENCES
-            } else if phone <= NO_SOUND {
-                NOISES
+                SILENCE_PROBABILITY
+            } else if phone <= LAST_NO_SOUND {
+                NOISE_PROBABILITY
             } else {
-                WORDS * pairs[pair(0, phone)] / starts
+                WORD_PROBABILITY * pairs[pair(0, phone)] / starts
             };
             costs[pair(last, phone)] = -likely.ln();
         }

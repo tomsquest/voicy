@@ -1,6 +1,5 @@
-//! Edits a JSON file with comments, leaving the rest of it as it is.
+//! Edits the text itself, to keep the user's comments and layout.
 
-/// Anything but spaces and comments.
 struct Token {
     at: usize,
     what: What,
@@ -8,12 +7,10 @@ struct Token {
 
 #[derive(PartialEq)]
 enum What {
-    /// A string, or a bare word: a key, maybe.
     Text(String),
     Mark(char),
 }
 
-/// `text` with `item` added at the end of the array `key` of its root object;
 /// None if there is no such array, or it is empty.
 pub fn push(text: &str, key: &str, item: &str) -> Option<String> {
     let tokens = tokens(text);
@@ -36,8 +33,7 @@ pub fn push(text: &str, key: &str, item: &str) -> Option<String> {
     None
 }
 
-/// `text` with the bare value (a number, true…) of its root object's `key` set to
-/// `value`, added first if there is no such key; None if it isn't a bare value.
+/// None if the value isn't bare (a number, true…).
 pub fn set(text: &str, key: &str, value: &str) -> Option<String> {
     let tokens = tokens(text);
     let Some(old) = root_value(&tokens, key) else {
@@ -58,7 +54,6 @@ pub fn set(text: &str, key: &str, value: &str) -> Option<String> {
     Some(format!("{}{value}{}", &text[..old.at], &text[end..]))
 }
 
-/// The index of the token which starts the value of the root object's `key`.
 fn root_value(tokens: &[Token], key: &str) -> Option<usize> {
     let mut depth = 0_usize;
     for (i, pair) in tokens.windows(2).enumerate() {
@@ -74,7 +69,6 @@ fn root_value(tokens: &[Token], key: &str) -> Option<usize> {
     None
 }
 
-/// Adds `item` on the line after `last`, the end of an item or its comma.
 fn insert(text: &str, last: &Token, item: &str) -> Option<String> {
     let What::Mark(mark) = last.what else {
         return None;
@@ -126,7 +120,6 @@ fn tokens(text: &str) -> Vec<Token> {
     tokens
 }
 
-/// The length of the string `text` starts with, its quotes included.
 fn string_length(text: &str, quote: char) -> usize {
     let mut escaped = false;
     for (i, c) in text.char_indices().skip(1) {

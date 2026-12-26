@@ -1,11 +1,3 @@
-//! What voicy hears, in the words of its log: one line per speech, for the user to see
-//! why it did something or not, and to diagnose commands missed or fired by mistake;
-//! and a summary per session.
-//!
-//! What became of the speech comes first; then the command it said, if any, and why,
-//! naming the limit. The measures, `name=value`, follow the line's last ` | `: an
-//! action may have others.
-
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
@@ -21,7 +13,6 @@ use crate::voice::{self, Voice};
 
 const TOO_LONG: &str = "too long";
 
-/// The first word of a line, and what the summary counts.
 fn label(outcome: Outcome) -> &'static str {
     match outcome {
         Outcome::Obeyed(_) => "ok",
@@ -33,7 +24,6 @@ fn label(outcome: Outcome) -> &'static str {
     }
 }
 
-/// The line of a speech, heard with `config`, and recorded in the file `saved`.
 pub fn line(heard: &Heard, config: &Config, saved: Option<&str>) -> String {
     let command = match heard.outcome {
         Outcome::Obeyed(i) | Outcome::Unsure(i) | Outcome::OtherVoice(i) | Outcome::Dropped(i) => {
@@ -91,7 +81,6 @@ fn words_heard(decision: &Decision) -> String {
     }
 }
 
-/// Each one after a space.
 fn measures(heard: &Heard, saved: Option<&str>) -> String {
     let mut text = String::new();
     let mut add = |measure: std::fmt::Arguments| {
@@ -125,7 +114,7 @@ fn measures(heard: &Heard, saved: Option<&str>) -> String {
     text
 }
 
-/// To 2 decimals: one just under a threshold must not show as reaching it.
+/// One just under a threshold must not show as reaching it.
 fn rounded_down(measure: f64) -> f64 {
     // Not by floor alone: 0.57 * 100 is a bit less than 57.
     let nearest = (measure * 100.0).round() / 100.0;
@@ -136,8 +125,7 @@ fn rounded_down(measure: f64) -> f64 {
     }
 }
 
-/// The loudest frame's, in dB, before it is made louder: 0 is the loudest a
-/// microphone gives. Tells speech near the microphone from speech far away.
+/// In dB, before it is made louder: 0 is the loudest a microphone gives.
 fn loudness(samples: &[i16]) -> f64 {
     #[expect(clippy::cast_precision_loss, reason = "256 is exact in f64")]
     const LENGTH: f64 = FRAME as f64;
@@ -149,7 +137,6 @@ fn loudness(samples: &[i16]) -> f64 {
     10.0 * (loudest / f64::from(i16::MAX).powi(2)).log10()
 }
 
-/// The line of noises that no speech followed.
 pub fn noises(noises: Noises) -> String {
     let under = SHORTEST_COMMAND.as_millis();
     labelled(
@@ -163,16 +150,13 @@ fn noise_measures(noises: Noises) -> String {
     format!("noises={} longest_noise={longest}ms", noises.count)
 }
 
-/// A session, summed up once it ends.
 pub struct Summary {
     since: Instant,
-    /// CPU time used before it.
     cpu: Duration,
     outcomes: BTreeMap<&'static str, u32>,
 }
 
 impl Summary {
-    /// The session starts now.
     pub fn start() -> Self {
         Self {
             since: Instant::now(),
@@ -185,7 +169,6 @@ impl Summary {
         *self.outcomes.entry(label(outcome)).or_default() += 1;
     }
 
-    /// What the session heard until now, and what that took.
     pub fn text(&self, stats: &Stats) -> String {
         let wall = self.since.elapsed().as_secs_f32();
         let cpu = usage::cpu_time().saturating_sub(self.cpu).as_secs_f32();
@@ -206,7 +189,6 @@ impl Summary {
         )
     }
 
-    /// `2 ok, 14 no match, 3 too long, 5 noises, 130 ms at most`
     fn counts(&self, noises: Noises) -> String {
         let mut counts: Vec<String> = (self.outcomes.iter())
             .map(|(label, count)| format!("{count} {label}"))
@@ -229,7 +211,6 @@ mod tests {
 
     const MS: Duration = Duration::from_millis(1);
 
-    /// 500 ms of the loudest speech.
     fn heard(outcome: Outcome, (words, confidence): (&str, Option<f64>), voice: Voice) -> Heard {
         Heard {
             outcome,

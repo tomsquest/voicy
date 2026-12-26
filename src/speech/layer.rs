@@ -1,16 +1,13 @@
-//! The layers the acoustic network is made of.
-
 use super::kaldi::{Read, Reader};
 use super::matrix::Matrix;
 use crate::math::add;
 
-/// Has each of its values average 0, and vary by 1.
-pub struct Norm {
+pub struct BatchNorm {
     means: Vec<f32>,
     scales: Vec<f32>,
 }
 
-impl Norm {
+impl BatchNorm {
     pub fn read(model: &mut Reader, name: &str) -> Read<Self> {
         component(model, name)?;
         let means = model.table_at("<StatsMean>")?.values;
@@ -26,7 +23,6 @@ impl Norm {
     }
 }
 
-/// `weights * x + biases`
 pub struct Affine {
     weights: Matrix,
     biases: Vec<f32>,
@@ -47,17 +43,17 @@ impl Affine {
     }
 }
 
-/// An affine layer, whose negative results count as 0, normalized.
+/// Affine, then `ReLU`, then batch norm.
 pub struct Relu {
     affine: Affine,
-    norm: Norm,
+    norm: BatchNorm,
 }
 
 impl Relu {
     pub fn read(model: &mut Reader, affine: &str, norm: &str) -> Read<Self> {
         Ok(Self {
             affine: Affine::read(model, affine)?,
-            norm: Norm::read(model, norm)?,
+            norm: BatchNorm::read(model, norm)?,
         })
     }
 
@@ -71,7 +67,6 @@ impl Relu {
     }
 }
 
-/// The `weights` of a layer without biases.
 pub fn linear(model: &mut Reader, name: &str, weights: &str) -> Read<Matrix> {
     component(model, name)?;
     Ok(model.table_at(weights)?.into())

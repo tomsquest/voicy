@@ -1,49 +1,40 @@
-//! Cuts the sound into speeches. Everything about when one starts, pauses and ends,
-//! and which are as long as a command, is decided here.
-
 use std::collections::VecDeque;
 use std::ops::Range;
 use std::time::Duration;
 
 use crate::sound::{FRAME, FRAME_DURATION, Frame};
 
-/// A segment starts on a frame at least this likely to be speech, and pauses on
-/// frames below it...
-const START: f32 = 0.5;
-/// ...and ends after [`END_SILENCE`] below this: speech fades slowly, about 100 ms
-/// from one to the other.
-const END: f32 = 0.35;
-/// Quiet frames that make a pause: 48 ms. From 32 to 96 ms, voicy errs as much.
+/// Under it, a frame also counts as quiet, for a pause.
+const START_PROBABILITY: f32 = 0.5;
+/// Speech fades slowly, about 100 ms from [`START_PROBABILITY`] to this.
+const END_PROBABILITY: f32 = 0.35;
+/// 48 ms. From 32 to 96 ms, voicy errs as much.
 const EARLY_SILENCE_FRAMES: u32 = 3;
 const EARLY_SILENCE: Duration = FRAME_DURATION.saturating_mul(EARLY_SILENCE_FRAMES);
-/// Frames of silence that end a segment: 304 ms. Shorter cuts a command in two at
-/// a pause in it; longer hears no better.
+/// 304 ms. Shorter cuts a command in two at a pause in it; longer hears no better.
 const END_SILENCE_FRAMES: u32 = 19;
 const END_SILENCE: Duration = FRAME_DURATION.saturating_mul(END_SILENCE_FRAMES);
 /// Shorter speech is a noise: a click, a cough.
 pub const SHORTEST_COMMAND: Duration = Duration::from_millis(200);
-/// Longer speech is conversation: 3 s, as a noise may lengthen a command.
+/// 3 s, as a noise may lengthen a command. Longer speech is conversation.
 pub const LONGEST_COMMAND: Duration = FRAME_DURATION.saturating_mul(LONGEST_COMMAND_FRAMES);
 const LONGEST_COMMAND_FRAMES: u32 = 188;
-/// Frames kept from before the start: 300 ms, as 200 ms lost the start of "passe sur".
+/// 300 ms, as 200 ms lost the start of "passe sur".
 const PREROLL_FRAMES: usize = 19;
-/// A segment this long ends even without silence.
-const MAX_FRAMES: u32 = 1875; // 30 s
-/// Frames in the longest segment that may be a command, with the silence around it.
-pub const LONGEST: usize = PREROLL_FRAMES + (LONGEST_COMMAND_FRAMES + END_SILENCE_FRAMES) as usize;
+const MAX_SEGMENT_FRAMES: u32 = 1875; // 30 s
+pub const LONGEST_COMMAND_SEGMENT_FRAMES: usize =
+    PREROLL_FRAMES + (LONGEST_COMMAND_FRAMES + END_SILENCE_FRAMES) as usize;
 
-/// What the last frame did to the segment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Moment {
     Speech,
     Quiet,
-    /// Quiet for [`EARLY_SILENCE`], once per silence: a command may be over.
+    /// Once per silence: a command may be over.
     Pause,
     End,
 }
 
 impl Moment {
-    /// How long ago the speech stopped.
     pub fn silence(self) -> Duration {
         match self {
             Self::Speech | Self::Quiet => Duration::ZERO,
@@ -53,7 +44,6 @@ impl Moment {
     }
 }
 
-/// What a speech may be, from how long it lasts alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Length {
     Noise,
@@ -61,19 +51,15 @@ pub enum Length {
     Conversation,
 }
 
-/// The speech so far, or whole at its [`Moment::End`].
 #[derive(Clone)]
 pub struct Segment {
-    /// 16 kHz mono, with pre-roll and trailing silence.
+    /// With pre-roll and trailing silence.
     pub samples: Vec<i16>,
-    /// The samples before the first speech frame.
     pub preroll: usize,
-    /// From the first to the last speech frame.
     pub speech: Duration,
 }
 
 impl Segment {
-    /// The samples from the first to the last speech frame.
     pub fn spoken(&self) -> Range<usize> {
         // Whole frames: they fit.
         let samples = self.speech.as_millis() / FRAME_DURATION.as_millis() * FRAME as u128;
@@ -90,13 +76,10 @@ impl Segment {
         }
     }
 
-    /// The start of a conversation: as much of it as may hold a command.
     pub fn start(&self) -> &[i16] {
         self.first(LONGEST_COMMAND_FRAMES)
     }
 
-    /// The samples up to at least `frames` of speech, pre-roll included, or all of
-    /// them.
     fn first(&self, frames: u32) -> &[i16] {
         // The longest pre-roll: it may have been shorter.
         let samples = (PREROLL_FRAMES + frames as usize) * FRAME;
@@ -104,34 +87,28 @@ impl Segment {
     }
 }
 
-/// Tells speech from silence, frame by frame.
 #[derive(Default)]
 pub struct Segmenter {
     detector: earshot::Detector,
-    /// The last frames without speech.
     preroll: VecDeque<Frame>,
     current: Option<Current>,
-    /// Index of the next frame.
     frame: u32,
 }
 
 struct Current {
     segment: Segment,
     start: u32,
-    /// Quiet frames in a row.
     quiet: u32,
     last_speech: u32,
     ended: bool,
 }
 
 impl Segmenter {
-    /// Takes the next frame; returns the segment it is in, if any.
     pub fn push(&mut self, frame: &Frame) -> Option<(Moment, &Segment)> {
         let speech_prob = self.detector.predict(&frame[..]).as_f32();
         self.push_heard(frame, speech_prob)
     }
 
-    /// [`Self::push`], once the frame is known to be speech or not.
     fn push_heard(&mut self, frame: &Frame, speech_prob: f32) -> Option<(Moment, &Segment)> {
         let now = self.frame;
         self.frame += 1;
@@ -144,7 +121,7 @@ impl Segmenter {
         if let Some(current) = &mut self.current {
             current.segment.samples.extend_from_slice(frame);
         } else {
-            if speech_prob < START {
+            if speech_prob < START_PROBABILITY {
                 return None;
             }
             self.current = Some(Current {
@@ -161,11 +138,11 @@ impl Segmenter {
         }
 
         let current = self.current.as_mut()?;
-        if speech_prob >= END {
+        if speech_prob >= END_PROBABILITY {
             current.last_speech = now;
             self.preroll.clear();
         }
-        current.quiet = if speech_prob < START {
+        current.quiet = if speech_prob < START_PROBABILITY {
             current.quiet + 1
         } else {
             0
@@ -173,7 +150,7 @@ impl Segmenter {
         let end = current.last_speech + 1;
         current.segment.speech = FRAME_DURATION * (end - current.start);
         current.ended = now - current.last_speech >= END_SILENCE_FRAMES
-            || now + 1 - current.start >= MAX_FRAMES;
+            || now + 1 - current.start >= MAX_SEGMENT_FRAMES;
         let moment = if current.ended {
             Moment::End
         } else if current.quiet == 0 {
@@ -187,7 +164,6 @@ impl Segmenter {
     }
 }
 
-/// Each speech as long as a command, without the silences around it.
 pub fn speeches(frames: &[Frame]) -> Vec<Vec<i16>> {
     let mut segmenter = Segmenter::default();
     let mut speeches = vec![];
@@ -209,7 +185,6 @@ mod tests {
     const FADING: f32 = 0.4;
     const SILENCE: f32 = 0.0;
 
-    /// Feeds `n` frames of probability `prob`; returns the segments that ended.
     fn feed(segmenter: &mut Segmenter, prob: f32, n: u32) -> Vec<Segment> {
         (0..n)
             .filter_map(|_| match segmenter.push_heard(&[0; FRAME], prob)? {
@@ -219,7 +194,6 @@ mod tests {
             .collect()
     }
 
-    /// Feeds `n` frames of probability `prob`; returns how many were pauses.
     fn pauses(segmenter: &mut Segmenter, prob: f32, n: u32) -> usize {
         (0..n)
             .filter(|_| {
@@ -311,9 +285,9 @@ mod tests {
     #[test]
     fn endless_speech_is_cut() {
         let mut s = Segmenter::default();
-        let segments = feed(&mut s, SPEECH, MAX_FRAMES + 10);
+        let segments = feed(&mut s, SPEECH, MAX_SEGMENT_FRAMES + 10);
         assert_eq!(segments.len(), 1);
-        assert_eq!(segments[0].speech, FRAME_DURATION * MAX_FRAMES);
+        assert_eq!(segments[0].speech, FRAME_DURATION * MAX_SEGMENT_FRAMES);
     }
 
     #[test]

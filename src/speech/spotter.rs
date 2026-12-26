@@ -7,19 +7,18 @@ use std::ops::Range;
 
 use super::lexicon::{self, Lexicon, PHONES, Phone, SILENCE, Scores, Sound};
 
-/// The mismatch at the limit of what passes for a phrase, in nats: of one of its
-/// words...
-const WORD: f32 = 15.0;
-/// ...of the first one, of 3 sounds at most, and for each more. The others may
-/// be said without it: "le terminal", for "kit terminal"...
-const FIRST_WORD: f32 = 8.0;
-const FIRST_WORD_SOUND: f32 = 1.0;
-/// ...and of the whole phrase, of 7 sounds at most, and for each more.
-const PHRASE: f32 = 14.0;
+// The limits are mismatches, in nats, chosen on the recordings of docs/models-bench.md.
+
+const WORD_LIMIT: f32 = 15.0;
+/// For up to 3 sounds. Lower, as the other words may be said without the first: "le
+/// terminal", for "kit terminal".
+const FIRST_WORD_LIMIT: f32 = 8.0;
+const FIRST_WORD_PER_SOUND: f32 = 1.0;
+/// For up to [`PHRASE_SOUNDS`].
+const PHRASE_LIMIT: f32 = 14.0;
 const PHRASE_SOUNDS: usize = 7;
-const PHRASE_SOUND: f32 = 2.0;
-/// The confidence at this limit. It is 1 without any mismatch.
-const AT_LIMIT: f32 = 0.6;
+const PHRASE_PER_SOUND: f32 = 2.0;
+const CONFIDENCE_AT_LIMIT: f32 = 0.6;
 
 /// In frames of 30 ms: the longest silence between two words, and how long a
 /// phrase lasts at most, by sound.
@@ -28,29 +27,27 @@ const SLOWEST: usize = 6;
 /// Two phrases that start less than this apart, in frames, are heard in the
 /// same sounds.
 const SAME_START: usize = 3;
-/// A path this far behind is lost.
-const LOST: f32 = 60.0;
+/// In nats.
+const LOST_BEHIND: f32 = 60.0;
 /// The sounds before the end of a phrase from which it may be over: some are
 /// said, but not scored yet.
 const NEAR_END: u8 = 4;
-/// The mismatch at the limit there: of a whole phrase of 14 sounds.
-const NEAR_END_LIMIT: f32 = PHRASE + 7.0 * PHRASE_SOUND;
+/// That of a phrase of 14 sounds.
+const NEAR_END_LIMIT: f32 = PHRASE_LIMIT + 7.0 * PHRASE_PER_SOUND;
 
 const NEVER: f32 = f32::NEG_INFINITY;
-/// The start of [`Progress::heard`].
+/// Ends a chain of [`Progress::heard`].
 const NOTHING: u32 = u32::MAX;
 
-/// The ways to say each word of a phrase.
 pub type Words = Vec<Vec<Vec<Sound>>>;
 
 pub struct Spotter {
     any: AnySounds,
     nodes: Vec<Node>,
-    /// Each one's nodes.
     phrases: Vec<Phrase>,
-    /// The same with another word, which nobody asked for.
+    /// The phrases, with another word, which nobody asked for.
     others: Vec<Phrase>,
-    /// The same, with a word that only its last sounds tell from the phrase's.
+    /// The phrases, with a word that only its last sounds tell from theirs.
     endings: Vec<Phrase>,
 }
 
@@ -60,22 +57,20 @@ struct Phrase {
     sounds: usize,
 }
 
-/// A phone of a phrase, after a given one.
 struct Node {
     scores: Scores,
     cost: f32,
-    /// The nodes before it; the first one of a phrase follows any sounds.
+    /// None for the first one, which follows any sounds.
     from: Vec<usize>,
     /// The mismatch allowed for its word.
     limit: f32,
     silence: bool,
-    /// Its word's index: for a silence, that of the word before.
+    /// For a silence, that of the word before.
     word: usize,
     /// Sounds still to come after it.
     left: u8,
 }
 
-/// The best path to a node.
 #[derive(Clone, Copy)]
 struct Path {
     /// How far ahead of the best path of any sounds: 0 or less.
@@ -86,7 +81,6 @@ struct Path {
     before_word: f32,
     /// The worst word so far, relative to its limit.
     worst: f32,
-    /// The frame of its first sound.
     start: u32,
     /// Its frames that aren't silence.
     voiced: u32,
@@ -104,7 +98,7 @@ const NO_PATH: Path = Path {
     quiet: 0,
 };
 
-/// Any sounds: each pair of phones, in struct-of-arrays.
+/// Each pair of phones, in struct-of-arrays.
 struct AnySounds {
     lasts: Vec<Phone>,
     scores: Vec<Scores>,
@@ -113,7 +107,6 @@ struct AnySounds {
     of: Vec<Range<usize>>,
 }
 
-/// What was heard of a speech so far.
 #[derive(Clone)]
 pub struct Progress {
     paths: Vec<Path>,
@@ -131,15 +124,12 @@ pub struct Progress {
     pub passed: Option<Found>,
 }
 
-/// A phrase that ends the speech.
 #[derive(Clone, Debug)]
 pub struct Found {
     pub phrase: usize,
-    /// From 0 to 1.
     pub confidence: f32,
-    /// How likely the sound is, if it is this phrase.
     pub likelihood: f32,
-    /// The frames of its sounds.
+    /// In frames.
     pub said: Range<usize>,
 }
 
@@ -180,7 +170,6 @@ impl Spotter {
         }
     }
 
-    /// Takes the scores of the next 30 ms.
     pub fn hear(&self, progress: &mut Progress, scores: &[f32]) {
         let best = self.any.hear(progress, scores);
         let before = progress.paths.clone();
@@ -197,7 +186,7 @@ impl Spotter {
                 enter
             };
             path.voiced += u32::from(!node.silence);
-            let lost = path.score < -LOST
+            let lost = path.score < -LOST_BEHIND
                 || (path.quiet > LONGEST_GAP && node.left > 0 && !node.from.is_empty());
             progress.paths[i] = if lost { NO_PATH } else { path };
         }
@@ -209,7 +198,6 @@ impl Spotter {
         }
     }
 
-    /// The best path into `node`, before its first frame.
     fn entering(&self, node: &Node, before: &[Path], frame: u32) -> Path {
         let Some(&from) =
             (node.from.iter()).max_by(|&&a, &&b| before[a].score.total_cmp(&before[b].score))
@@ -238,24 +226,20 @@ impl Spotter {
         path
     }
 
-    /// The likeliest phrase, if the speech ends now with one. Its confidence may
-    /// be low.
+    /// Its confidence may be low.
     pub fn found(&self, progress: &Progress) -> Option<Found> {
         self.all_found(progress)
             .max_by(|a, b| a.likelihood.total_cmp(&b.likelihood))
     }
 
-    /// Each phrase that may end the speech.
     pub fn all_found(&self, progress: &Progress) -> impl Iterator<Item = Found> {
         self.found_in(&self.phrases, progress)
     }
 
-    /// How likely the sound is, if it is one of the `others`.
     pub fn other(&self, progress: &Progress) -> f32 {
         self.likeliest(&self.others, progress)
     }
 
-    /// The same, for the `endings`.
     pub fn ending(&self, progress: &Progress) -> f32 {
         self.likeliest(&self.endings, progress)
     }
@@ -282,11 +266,11 @@ impl Spotter {
             }
             #[expect(clippy::cast_precision_loss, reason = "a few sounds")]
             let more = phrase.sounds.saturating_sub(PHRASE_SOUNDS) as f32;
-            let whole = -path.score / (PHRASE + PHRASE_SOUND * more);
+            let whole = -path.score / (PHRASE_LIMIT + PHRASE_PER_SOUND * more);
             let mismatch = path.worst.max(whole).max(0.0);
             Some(Found {
                 phrase: i,
-                confidence: (1.0 - (1.0 - AT_LIMIT) * mismatch * mismatch).max(0.0),
+                confidence: (1.0 - (1.0 - CONFIDENCE_AT_LIMIT) * mismatch * mismatch).max(0.0),
                 likelihood: path.score + path.cost,
                 said: path.start as usize..progress.frame as usize - usize::from(path.quiet),
             })
@@ -315,7 +299,6 @@ impl Spotter {
         self.nodes[nodes.clone()].iter().zip(&progress.paths[nodes])
     }
 
-    /// Whether a phrase may be over, once what was said is all scored.
     pub fn near_end(&self, progress: &Progress) -> bool {
         let asked = self.phrases.last().map_or(0, |phrase| phrase.nodes.end);
         (self.nodes[..asked].iter().zip(&progress.paths)).any(|(node, path)| {
@@ -323,7 +306,6 @@ impl Spotter {
         })
     }
 
-    /// What was heard, word by word, whatever it means.
     pub fn sounds(progress: &Progress) -> Vec<Vec<Sound>> {
         let mut at = (0_u8..)
             .zip(&progress.ends)
@@ -350,7 +332,6 @@ impl Spotter {
 }
 
 impl Path {
-    /// Once the word that ends at `node` is over.
     fn after_word(mut self, node: &Node) -> Self {
         self.worst = self.worst.max((self.before_word - self.score) / node.limit);
         self.before_word = self.score;
@@ -359,7 +340,6 @@ impl Path {
 }
 
 impl Phrase {
-    /// Adds its nodes to `nodes`. None if the model lacks one of its sounds.
     fn new(words: &Words, lexicon: &Lexicon, nodes: &mut Vec<Node>) -> Option<Self> {
         let shortest = |ways: &Vec<Vec<Sound>>| ways.iter().map(Vec::len).min().unwrap_or(0);
         let lengths: Vec<usize> = words.iter().map(shortest).collect();
@@ -378,14 +358,17 @@ impl Phrase {
         };
         let sounds: usize = lengths.iter().sum();
         // The nodes that the next word may follow, by phone.
-        let mut before: Vec<(Phone, Vec<usize>)> =
-            vec![(SILENCE, vec![add(0, SILENCE, vec![], 0, WORD, sounds)?])];
+        let mut before: Vec<(Phone, Vec<usize>)> = vec![(
+            SILENCE,
+            vec![add(0, SILENCE, vec![], 0, WORD_LIMIT, sounds)?],
+        )];
         for (w, ways) in words.iter().enumerate() {
             #[expect(clippy::cast_precision_loss, reason = "a few sounds")]
             let limit = if w == 0 && words.len() > 1 {
-                (FIRST_WORD + FIRST_WORD_SOUND * lengths[0].saturating_sub(3) as f32).min(WORD)
+                (FIRST_WORD_LIMIT + FIRST_WORD_PER_SOUND * lengths[0].saturating_sub(3) as f32)
+                    .min(WORD_LIMIT)
             } else {
-                WORD
+                WORD_LIMIT
             };
             let after: usize = lengths[w + 1..].iter().sum();
             let mut ends: Vec<(Phone, Vec<usize>)> = vec![];

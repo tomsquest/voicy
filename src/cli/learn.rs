@@ -1,6 +1,3 @@
-//! Learns the user's voice on this microphone, and suggests the `min_confidence`
-//! that hears it best: records the user, then replays the recordings with several.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,19 +15,13 @@ use crate::speech::Model;
 use crate::sys::{time, warn};
 use crate::voice::Voices;
 
-/// How each phrase is said, in turn.
 const TAKES: [&str; 3] = ["as usual", "fast", "softly, or from further away"];
-/// How long the user has to say a phrase.
-const TAKE: Duration = Duration::from_secs(4);
-/// What is recorded after the phrase was heard.
-const AFTER: Duration = Duration::from_millis(800);
-/// Speech without a command, where any command is a mistake.
-const TALK: Duration = Duration::from_secs(60);
+const TAKE_TIMEOUT: Duration = Duration::from_secs(4);
+const RECORDED_AFTER: Duration = Duration::from_millis(800);
+const TALK_DURATION: Duration = Duration::from_secs(60);
 
-/// The `min_confidence`s tried.
-const TRIED: [f64; 5] = [0.5, 0.6, 0.7, 0.8, 0.9];
+const TRIED_CONFIDENCES: [f64; 5] = [0.5, 0.6, 0.7, 0.8, 0.9];
 
-/// `voicy learn`: from the recordings in `dir`, or from new ones.
 pub fn run(path: &Path, dir: Option<PathBuf>) -> Result<(), String> {
     let config = Config::load(path)?;
     let model = Model::load()?;
@@ -48,7 +39,6 @@ pub fn run(path: &Path, dir: Option<PathBuf>) -> Result<(), String> {
         }
         microphone
     });
-    // Tried as voicy listens: obeying only these.
     let mut voices = Voices::load().unwrap_or_else(|e| {
         warn(format_args!("any voice is obeyed: {e}"));
         Voices::default()
@@ -98,14 +88,13 @@ fn same(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-9
 }
 
-/// `current` first, then every other.
 fn to_try(current: f64) -> Vec<f64> {
-    let others = TRIED.into_iter().filter(|&other| !same(other, current));
+    let others = TRIED_CONFIDENCES
+        .into_iter()
+        .filter(|&other| !same(other, current));
     std::iter::once(current).chain(others).collect()
 }
 
-/// The fewest mistakes, the first of `results` being the user's `min_confidence`;
-/// between equals, the nearest to it.
 fn best(results: &[(f64, Mistakes)]) -> (f64, Mistakes) {
     let (current, _) = results[0];
     let distance = |confidence: f64| (confidence - current).abs();
@@ -116,7 +105,6 @@ fn best(results: &[(f64, Mistakes)]) -> (f64, Mistakes) {
         .unwrap_or(results[0])
 }
 
-/// Has `voices` learn the user's from `recordings`: the phrases said, and the talk.
 fn learn_voice(
     mut voices: Voices,
     recordings: &[Recording],
@@ -144,7 +132,6 @@ fn apply(path: &Path, min_confidence: f64) -> Result<(), String> {
     Ok(())
 }
 
-/// Replays `recordings` with each of `tries`, all at once.
 fn try_all(
     config: &Config,
     model: &Arc<Model>,
@@ -169,8 +156,6 @@ fn try_all(
     })
 }
 
-/// What `config` gets wrong more than once: no setting helps, another phrase
-/// may.
 fn print_hard_phrases(
     config: &Config,
     model: &Arc<Model>,
@@ -201,8 +186,6 @@ fn print_hard_phrases(
     Ok(())
 }
 
-/// Records the user saying each phrase, then talking. Returns the recordings'
-/// directory, the microphone, and the voices, ready to learn theirs.
 fn record(config: &Config, model: &Arc<Model>) -> Result<(PathBuf, Source, Voices), String> {
     // One voicy at a time: the other would obey what is said here.
     let _instance = Instance::claim()?;
@@ -219,7 +202,7 @@ fn record(config: &Config, model: &Arc<Model>) -> Result<(PathBuf, Source, Voice
         dir.display(),
         phrases.len(),
         TAKES.len(),
-        TALK.as_secs() / 60
+        TALK_DURATION.as_secs() / 60
     );
     if !terminal::ask("Ready?", true)? {
         return Err("nothing recorded".into());
@@ -255,10 +238,10 @@ fn record(config: &Config, model: &Arc<Model>) -> Result<(PathBuf, Source, Voice
     println!(
         "\nNow talk for {} minute, about anything but these commands: yourself, not a\n\
          video, as voicy learns your voice from it too.",
-        TALK.as_secs() / 60
+        TALK_DURATION.as_secs() / 60
     );
     let mut samples = vec![];
-    listen(&mut microphone, &mut ears, TALK, |frame, heard| {
+    listen(&mut microphone, &mut ears, TALK_DURATION, |frame, heard| {
         samples.extend_from_slice(frame);
         if let Some(command) = heard.and_then(|heard| heard.obeyed()) {
             println!("  by mistake: {}", config.commands[command].first_phrase());
@@ -270,8 +253,6 @@ fn record(config: &Config, model: &Arc<Model>) -> Result<(PathBuf, Source, Voice
     Ok((dir, source, voices))
 }
 
-/// One take of a phrase, added to `samples`; shows whether voicy heard it.
-/// False when no speech came.
 fn said(
     frames: &mut impl Iterator<Item = Result<Frame, String>>,
     ears: &mut Ears,
@@ -280,27 +261,31 @@ fn said(
 ) -> Result<bool, String> {
     let (mut spoke, mut obeyed) = (false, false);
     let (mut listened, mut after) = (Duration::ZERO, Duration::ZERO);
-    listen(frames, ears, TAKE + AFTER, |frame, heard| {
-        samples.extend_from_slice(frame);
-        if let Some(heard) = heard {
-            spoke |= !heard.is_conversation();
-            obeyed |= heard.obeyed() == Some(command);
-        }
-        listened += FRAME_DURATION;
-        if obeyed {
-            after += FRAME_DURATION;
-            after >= AFTER
-        } else {
-            listened >= TAKE
-        }
-    })?;
+    listen(
+        frames,
+        ears,
+        TAKE_TIMEOUT + RECORDED_AFTER,
+        |frame, heard| {
+            samples.extend_from_slice(frame);
+            if let Some(heard) = heard {
+                spoke |= !heard.is_conversation();
+                obeyed |= heard.obeyed() == Some(command);
+            }
+            listened += FRAME_DURATION;
+            if obeyed {
+                after += FRAME_DURATION;
+                after >= RECORDED_AFTER
+            } else {
+                listened >= TAKE_TIMEOUT
+            }
+        },
+    )?;
     if spoke {
         println!("    {}", if obeyed { "heard" } else { "not recognized" });
     }
     Ok(spoke)
 }
 
-/// Feeds `ears` for at most `time`, until `done` says so.
 fn listen(
     frames: &mut impl Iterator<Item = Result<Frame, String>>,
     ears: &mut Ears,

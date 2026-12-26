@@ -1,6 +1,3 @@
-//! `voicy command add`: asks for a command, finds how its new words sound when
-//! the user says them, and writes it into the config.
-
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,12 +15,9 @@ use crate::sound::microphone::Microphone;
 use crate::sound::{FRAME_DURATION, Frame};
 use crate::speech::{Model, Recognizer};
 
-/// How many times the user says the phrase.
 const TAKES: usize = 3;
-/// How long the user has to say it, each time.
-const TAKE: Duration = Duration::from_secs(6);
+const TAKE_TIMEOUT: Duration = Duration::from_secs(6);
 
-/// Adds a command to the config, for `phrase` if given, else asked.
 pub fn run(path: &Path, phrase: Option<&str>) -> Result<(), String> {
     let config = Config::load(path)?;
     let model = Model::load()?;
@@ -64,7 +58,6 @@ pub fn run(path: &Path, phrase: Option<&str>) -> Result<(), String> {
     service::reload()
 }
 
-/// The phrase as the config's are compared, unless a command has it.
 fn checked(phrase: &str, config: &Config) -> Result<String, String> {
     let phrase = config::words(phrase);
     if phrase.is_empty() {
@@ -76,7 +69,6 @@ fn checked(phrase: &str, config: &Config) -> Result<String, String> {
     Ok(phrase)
 }
 
-/// Asks `question` until `read` takes the answer.
 fn until_right<T>(
     question: &str,
     mut read: impl FnMut(&str) -> Result<T, String>,
@@ -90,7 +82,6 @@ fn until_right<T>(
     }
 }
 
-/// The action, its key and value in the config.
 fn ask_action() -> Result<(&'static str, String), String> {
     println!(
         "\nWhat does it do?\n  1. switch to an app\n  2. open a web page\n  3. run a shell command\n  4. press keys"
@@ -106,14 +97,12 @@ fn ask_action() -> Result<(&'static str, String), String> {
         return Ok((key, ask_app(question)?));
     }
     until_right(question, |answer| {
-        // The config's own checks.
         serde_json::from_value::<Action>(json!({ key: answer }))
             .map(|_| (key, answer.to_owned()))
             .map_err(|e| e.to_string())
     })
 }
 
-/// An app's desktop file id.
 fn ask_app(question: &str) -> Result<String, String> {
     let apps = apps::listed();
     loop {
@@ -143,8 +132,6 @@ fn ask_app(question: &str) -> Result<String, String> {
     }
 }
 
-/// The part of a phrase voicy can only guess the sound of, from its first new
-/// word to its last, and the words around it.
 #[derive(Debug, PartialEq)]
 struct New<'a> {
     phrase: &'a str,
@@ -154,7 +141,6 @@ struct New<'a> {
 }
 
 impl<'a> New<'a> {
-    /// None when no word is new.
     fn of(phrase: &'a str, new: impl Fn(&str) -> bool) -> Option<Self> {
         let words: Vec<&str> = phrase.split(' ').collect();
         let first = words.iter().position(|word| new(word))?;
@@ -169,14 +155,11 @@ impl<'a> New<'a> {
     }
 }
 
-/// A way to write the phrase, and how it did on the recordings.
 struct Spelling {
     phrase: String,
     mistakes: Mistakes,
 }
 
-/// Ways to write the phrase, the one voicy hears best first: as the user did, or
-/// as it sounds in each take.
 fn spellings(
     new: &New<'_>,
     model: &Arc<Model>,
@@ -197,12 +180,11 @@ fn spellings(
         let mistakes = mistakes(std::slice::from_ref(&phrase), model, config, takes)?;
         spellings.push(Spelling { phrase, mistakes });
     }
-    // Stable: as the user wrote it first, between equals.
+    // Stable: between equals, the phrase as the user wrote it stays first.
     spellings.sort_by_key(|spelling| spelling.mistakes.total());
     Ok(spellings)
 }
 
-/// What voicy would get wrong in `takes`, with a command of these `triggers`.
 fn mistakes(
     triggers: &[String],
     model: &Arc<Model>,
@@ -225,7 +207,6 @@ fn mistakes(
     Ok(replay::replay(ears, &recordings, |_, _, _, _| ()))
 }
 
-/// Asks which of the spellings to keep. `together` tries several at once.
 fn choose(
     spellings: &[Spelling],
     together: impl Fn(&[String]) -> Result<Mistakes, String>,
@@ -263,7 +244,6 @@ fn heard(mistakes: Mistakes) -> usize {
     TAKES - mistakes.missed - mistakes.wrong
 }
 
-/// The spellings whose numbers are in `answer`.
 fn chosen(
     answer: &str,
     good: &[&Spelling],
@@ -298,8 +278,7 @@ fn chosen(
     Ok(chosen)
 }
 
-/// Records the user saying `phrase`, [`TAKES`] times. voicy's service is stopped
-/// meanwhile: it would obey what it hears.
+/// Stops voicy's service meanwhile: it would obey what it hears.
 fn record(phrase: &str) -> Result<Vec<Vec<i16>>, String> {
     let paused = service::suspend()?;
     // Dropped before the service starts again, which needs it.
@@ -323,13 +302,12 @@ fn record(phrase: &str) -> Result<Vec<Vec<i16>>, String> {
     takes
 }
 
-/// The next speech as long as a command; None if none starts in time.
 fn take(
     frames: &mut impl Iterator<Item = Result<Frame, String>>,
 ) -> Result<Option<Vec<i16>>, String> {
     let mut segmenter = Segmenter::default();
     let (mut listened, mut speaking) = (Duration::ZERO, false);
-    while speaking || listened < TAKE {
+    while speaking || listened < TAKE_TIMEOUT {
         let frame = frames.next().ok_or("the microphone stopped")??;
         listened += FRAME_DURATION;
         let heard = segmenter.push(&frame);
@@ -349,8 +327,6 @@ fn take(
     Ok(None)
 }
 
-/// The command, as the config writes it. A comment keeps the phrase as the user
-/// knows it, when it is spelled otherwise.
 fn entry(phrase: &str, triggers: &[String], (key, value): &(&str, String)) -> String {
     let mut lines = vec![];
     if triggers.iter().all(|trigger| trigger != phrase) {
@@ -419,7 +395,6 @@ mod tests {
         }
     }
 
-    /// Needs the French model, as the tests of the whole pipeline.
     #[test]
     fn a_new_word_is_spelled_as_it_sounds() {
         let mut config = recordings_config();

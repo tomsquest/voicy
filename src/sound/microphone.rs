@@ -1,6 +1,3 @@
-//! The microphone, through `PipeWire`: its pw-record captures the sound, its pw-dump
-//! tells which microphone that is.
-
 use std::io::{BufRead as _, BufReader, Read};
 use std::os::unix::process::CommandExt as _;
 use std::process::{Child, Command, Stdio};
@@ -11,13 +8,12 @@ use std::time::Duration;
 use crate::sound::{FRAME, FRAME_DURATION, Frame, SAMPLE_RATE};
 use crate::sys::{unique_name, warn};
 
-/// The audio comes in blocks this long: a block is only heard once it is whole.
-/// 16 ms costs about 1% of one core more than 128 ms.
+/// A block is only heard once it is whole. 16 ms costs about 1% of one core more than
+/// 128 ms.
 const LATENCY: &str = "16ms";
-/// Between two looks at the microphone in use: each takes 20 ms of CPU.
-const WATCH: Duration = Duration::from_secs(3);
+/// Each look takes 20 ms of CPU.
+const WATCH_INTERVAL: Duration = Duration::from_secs(3);
 
-/// What it runs, and what `voicy doctor` says when one is missing.
 pub const TOOLS: [(&str, &str); 3] = [
     ("pw-record", PIPEWIRE),
     ("pw-dump", PIPEWIRE),
@@ -25,7 +21,6 @@ pub const TOOLS: [(&str, &str); 3] = [
 ];
 const PIPEWIRE: &str = "voicy listens with it: install PipeWire's tools";
 
-/// A `PipeWire` source.
 #[derive(Debug, Clone)]
 pub struct Source {
     /// Unique: two microphones may share a description.
@@ -33,16 +28,11 @@ pub struct Source {
     pub description: String,
 }
 
-/// The microphone the sound settings give voicy, which records until this is
-/// dropped. An iterator of its frames, which end once `stop` says so, or with an
-/// error if it stops by itself.
 pub struct Microphone<S> {
     frames: Frames<S>,
-    /// Tells voicy's stream from another voicy's, a doctor's next to the service.
+    /// Tells it from another voicy's: a doctor's, next to the service.
     stream: String,
-    /// None if `PipeWire` didn't link it in time.
     source: Option<Source>,
-    /// What the stream records from, every now and then.
     watch: Option<Receiver<Option<Source>>>,
 }
 
@@ -70,14 +60,12 @@ impl<S: Fn() -> bool> Microphone<S> {
         self.source.as_ref()
     }
 
-    /// What to call it, for the user.
     pub fn description(&self) -> &str {
         describe(self.source())
     }
 
-    /// Tells the user of another microphone, now the [`Self::source`], if there is
-    /// one since the last call: `PipeWire` moves voicy's stream when the user puts
-    /// earbuds on. From the first call on, it is watched.
+    /// `PipeWire` moves voicy's stream when the user puts earbuds on. Watched from the
+    /// first call on.
     pub fn changed(&mut self) -> Option<String> {
         let watch = self.watch.get_or_insert_with(|| watch(self.stream.clone()));
         let now = watch.try_recv().ok()??;
@@ -89,7 +77,6 @@ impl<S: Fn() -> bool> Microphone<S> {
         Some(change)
     }
 
-    /// An error if voicy's stream is on another microphone by now.
     pub fn check_unchanged(&self) -> Result<(), String> {
         let now = soon_linked(&self.stream);
         match (self.source(), &now) {
@@ -108,9 +95,8 @@ fn describe(source: Option<&Source>) -> &str {
     source.map_or("an unknown microphone", |source| &source.description)
 }
 
-/// Records from the microphone, as `stream`, onto its standard output.
 fn pw_record(stream: &str) -> Command {
-    // As the sound settings show it, and remember its microphone.
+    // For the sound settings to show it, and remember its microphone.
     let props = format!(
         "{{ application.name = voicy node.name = voicy media.name = voicy \
          voicy.stream = \"{stream}\" }}"
@@ -134,8 +120,7 @@ fn pw_record(stream: &str) -> Command {
     command
 }
 
-/// The source `stream` records from, None if `PipeWire` doesn't link it in time: not
-/// the default one, if the sound settings chose another for voicy.
+/// Not always the default one: the sound settings may have chosen another for voicy.
 fn soon_linked(stream: &str) -> Option<Source> {
     for _ in 0..40 {
         let source = linked_now(stream);
@@ -147,13 +132,12 @@ fn soon_linked(stream: &str) -> Option<Source> {
     None
 }
 
-/// Tells the source `stream` records from every now and then, until nobody listens.
 fn watch(stream: String) -> Receiver<Option<Source>> {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
-        thread::sleep(WATCH);
+        thread::sleep(WATCH_INTERVAL);
         while tx.send(linked_now(&stream)).is_ok() {
-            thread::sleep(WATCH);
+            thread::sleep(WATCH_INTERVAL);
         }
     });
     rx
@@ -163,9 +147,6 @@ fn linked_now(stream: &str) -> Option<Source> {
     linked(&pw_dump()?, stream)
 }
 
-/// The frames of a command that writes 16 kHz mono s16 samples, until `stop`
-/// says so, or an error with its last line of stderr once it ends. It runs
-/// until they are dropped.
 struct Frames<S> {
     child: Child,
     rx: Receiver<Result<Frame, String>>,
@@ -229,7 +210,6 @@ fn capture<S: Fn() -> bool>(mut command: Command, stop: S) -> std::io::Result<Fr
             for (sample, pair) in frame.iter_mut().zip(bytes.as_chunks().0) {
                 *sample = i16::from_ne_bytes(*pair);
             }
-            // Lost if the reader stalls.
             if tx.try_send(Ok(frame)).is_err() {
                 lost += 1;
             } else if lost > 0 {
@@ -245,7 +225,6 @@ fn capture<S: Fn() -> bool>(mut command: Command, stop: S) -> std::io::Result<Fr
     Ok(Frames { child, rx, stop })
 }
 
-/// The node `object`, as a source.
 fn source(object: &serde_json::Value) -> Option<Source> {
     let props = &object["info"]["props"];
     Some(Source {
@@ -257,7 +236,6 @@ fn source(object: &serde_json::Value) -> Option<Source> {
     })
 }
 
-/// The source `stream`, as pw-record's `-P` tagged it, records from.
 fn linked(objects: &[serde_json::Value], stream: &str) -> Option<Source> {
     let stream = objects
         .iter()
@@ -273,7 +251,6 @@ fn linked(objects: &[serde_json::Value], stream: &str) -> Option<Source> {
         .and_then(source)
 }
 
-/// `PipeWire`'s objects.
 fn pw_dump() -> Option<Vec<serde_json::Value>> {
     let out = Command::new("pw-dump")
         .stderr(Stdio::inherit())
@@ -340,7 +317,6 @@ mod tests {
         );
     }
 
-    /// Whether `done` comes true within 2 s.
     fn soon(done: impl Fn() -> bool) -> bool {
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
         while !done() && std::time::Instant::now() < deadline {

@@ -6,7 +6,6 @@ use super::kaldi::Table;
 pub struct Matrix {
     cols: usize,
     weights: Vec<i8>,
-    /// What a weight of each row is worth.
     scales: Vec<f32>,
 }
 
@@ -31,7 +30,6 @@ impl From<Table> for Matrix {
 }
 
 impl Matrix {
-    /// `self * x`
     pub fn times(&self, x: &[f32]) -> Vec<f32> {
         #[cfg(target_arch = "x86_64")]
         if is_x86_feature_detected!("avx2") {
@@ -67,14 +65,13 @@ impl Matrix {
     }
 }
 
-/// The sum of `x`, weighed by `row`.
 fn weighed(row: &[i8], x: &[i16]) -> i32 {
     (row.iter().zip(x))
         .map(|(&w, &x)| i32::from(w) * i32::from(x))
         .sum()
 }
 
-/// The same, 16 at once: the compiler does 8. Nearly all of voicy's time is here.
+/// 16 at once: the compiler does 8. Nearly all of voicy's time is here.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 fn weighed_avx2(row: &[i8], x: &[i16]) -> i32 {

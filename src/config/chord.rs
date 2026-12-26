@@ -1,11 +1,9 @@
-//! The keys an action presses, as the config writes them.
-
 use std::str::FromStr;
 
 use input_linux::Key;
 
-/// The last of the keyboard keys; the codes that follow are buttons, with
-/// which the system would take the device for a mouse or a gamepad.
+/// The codes that follow are buttons, with which the system would take the device for a
+/// mouse or a gamepad.
 pub const LAST_KEY: u16 = 248;
 
 const MODIFIERS: [(&str, Key); 7] = [
@@ -50,7 +48,6 @@ const KEYS: [(&str, Key); 93] = [
     ("brightnessup", Key::BrightnessUp), ("brightnessdown", Key::BrightnessDown),
 ];
 
-/// Keys pressed together: `ctrl+shift+e`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Chord {
     text: String,
@@ -87,7 +84,6 @@ impl std::fmt::Display for Chord {
 }
 
 impl Chord {
-    /// In the order to press them: the modifiers first.
     pub fn keys(&self) -> &[Key] {
         &self.keys
     }

@@ -9,23 +9,23 @@ use crate::math::{add, dot};
 use crate::sys::files;
 
 const N: usize = FEATURES;
-/// Frames on each side of one that say what it sounds like.
+/// As in the model's `splice.conf`.
 const AROUND: usize = 3;
-/// How many of the sounds nearest to a frame count, and how much at least.
+/// The sounds nearest to a frame that count, and how much at least: Kaldi's defaults.
 const NEAREST: usize = 5;
 const MIN_SHARE: f32 = 0.025;
-/// Frames in a row say nearly the same: each counts for less.
-const SCALE: f32 = 0.1;
-/// Past this count of frames, the average voice counts as much as at it.
-const MOST: f32 = 100.0;
+/// Kaldi's default. Frames in a row say nearly the same: each counts for less.
+const FRAME_WEIGHT: f32 = 0.1;
+/// Kaldi's `max_count`: past it, the average voice counts as much as at it.
+const MAX_COUNT: f32 = 100.0;
 /// What is left of the speeches before, after each one.
-const KEPT: f32 = 0.9;
-/// How many frames of any speech the mean of a speech's features counts.
+const KEPT_PER_SPEECH: f32 = 0.9;
+/// Kaldi's default: how many frames of any speech the mean of a speech's features
+/// counts.
 const USUAL_FRAMES: f32 = 200.0;
 
 pub struct Extractor {
-    /// From the frames around one to what it sounds like: rows of weights, then
-    /// a bias.
+    /// Rows of weights, then a bias.
     projection: Vec<f32>,
     /// The mean of any speech's features.
     usual: Features,
@@ -37,7 +37,7 @@ pub struct Extractor {
 /// A Gaussian: one of the sounds there are.
 struct Sound {
     constant: f32,
-    /// Its mean by its precision, and its precision.
+    /// Each mean times its precision.
     means: Vec<f32>,
     precisions: Vec<f32>,
     /// How a frame of it changes the equations of the i-vector.
@@ -45,10 +45,9 @@ struct Sound {
     quadratic: Triangle,
 }
 
-/// The lower half of a symmetric matrix, row after row: the other says the same.
+/// The lower half of a symmetric matrix, row after row.
 type Triangle = Vec<f32>;
 
-/// Where a row of a [`Triangle`] starts.
 const fn row(i: usize) -> usize {
     i * (i + 1) / 2
 }
@@ -64,7 +63,6 @@ pub struct Adaptation {
 }
 
 impl Extractor {
-    /// From the model's `ivector` directory.
     pub fn read(dir: &Path) -> Read<Self> {
         let projection = Reader::of_value(&files::read_bytes(&dir.join("final.mat"))?).table()?;
         let stats = numbers(&dir.join("global_cmvn.stats"))?;
@@ -109,7 +107,6 @@ impl Extractor {
         })
     }
 
-    /// Before any speech: an average voice.
     pub fn start(&self) -> Adaptation {
         let mut start = Adaptation {
             linear: [0.0; N],
@@ -122,16 +119,15 @@ impl Extractor {
         start
     }
 
-    /// Takes one more speech into account.
     pub fn adapt(&self, to: &mut Adaptation, speech: &[Features]) {
         if speech.is_empty() {
             return;
         }
-        to.count *= KEPT;
+        to.count *= KEPT_PER_SPEECH;
         for x in to.linear.iter_mut().chain(&mut to.quadratic) {
-            *x *= KEPT;
+            *x *= KEPT_PER_SPEECH;
         }
-        to.add_average(1.0 - KEPT, self.average);
+        to.add_average(1.0 - KEPT_PER_SPEECH, self.average);
 
         #[expect(clippy::cast_precision_loss, reason = "at most 30 s")]
         let frames = speech.len() as f32;
@@ -143,14 +139,14 @@ impl Extractor {
             let sound = self.projected(speech, i, &mean);
             let raw = self.projected(speech, i, &[0.0; N]);
             for (share, sound) in self.nearest(&sound) {
-                let share = share * SCALE;
+                let share = share * FRAME_WEIGHT;
                 for (x, row) in raw.iter().zip(sound.linear.chunks(N)) {
                     add(&mut to.linear, x * share, row);
                 }
                 add(&mut to.quadratic, share, &sound.quadratic);
-                let before = to.count.max(MOST);
+                let before = to.count.max(MAX_COUNT);
                 to.count += share;
-                to.add_average((to.count.max(MOST) - before) / MOST, self.average);
+                to.add_average((to.count.max(MAX_COUNT) - before) / MAX_COUNT, self.average);
             }
         }
         to.voice = self.solved(to);
@@ -169,7 +165,6 @@ impl Extractor {
         std::array::from_fn(|_| rows.next().map_or(0.0, |row| dot(row, &around)))
     }
 
-    /// The sounds a frame may be, and how likely each is.
     fn nearest(&self, frame: &Features) -> Vec<(f32, &Sound)> {
         let squares = frame.map(|x| x * x);
         let mut nearest: Vec<_> = (self.sounds.iter())
@@ -198,7 +193,6 @@ impl Extractor {
             .collect()
     }
 
-    /// The solution of the equations.
     fn solved(&self, adaptation: &Adaptation) -> Features {
         // Cholesky's decomposition, then a triangle at a time.
         let mut l = adaptation.quadratic.clone();
@@ -234,7 +228,6 @@ impl Adaptation {
     }
 }
 
-/// `a * b`, both square.
 fn product(a: &[f32], b: &[f32]) -> Vec<f32> {
     let mut product = vec![0.0; N * N];
     for (row, a) in product.chunks_mut(N).zip(a.chunks(N)) {
@@ -254,7 +247,6 @@ fn lower_half(a: &[f32]) -> Triangle {
     rows.concat()
 }
 
-/// The whole symmetric matrix.
 fn unpacked(triangle: &Triangle) -> Vec<f32> {
     let at = |i: usize, j: usize| triangle[row(i.max(j)) + i.min(j)];
     (0..N * N).map(|i| at(i / N, i % N)).collect()

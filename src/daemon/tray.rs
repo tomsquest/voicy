@@ -1,11 +1,5 @@
-//! The tray icon: a microphone in a ring, barred in red when voicy isn't
-//! listening. The ring tells it from the desktop's own microphone icon. They
-//! are voicy's own icons, in the panel's text color: theme icons vary too much
-//! (Papirus draws a muted microphone at 35% opacity).
-//!
-//! Left click pauses or resumes listening; the menu also opens the config and
-//! quits. Built on ksni, which runs on zbus 5: move voicy to zbus 6 once ksni
-//! does, so that the binary keeps a single D-Bus library.
+//! voicy's own icons, in the panel's text color: theme icons vary too much (Papirus
+//! draws a muted microphone at 35% opacity).
 
 use std::path::PathBuf;
 
@@ -19,7 +13,6 @@ use crate::desktop::{icons, opener};
 use crate::sys::{files, warn};
 
 pub struct Tray {
-    /// Shown, and set by the main loop: true while it listens.
     pub listening: bool,
     requests: Requests,
     config: PathBuf,
@@ -27,7 +20,6 @@ pub struct Tray {
     alerts: Alerts,
 }
 
-/// Where the tray host finds the icons, and their names.
 struct Icons {
     theme: PathBuf,
     listening: String,
@@ -39,8 +31,6 @@ pub type Handle = ksni::blocking::Handle<Tray>;
 const LISTENING: &str = include_str!("icons/voicy-listening.svg");
 const STOPPED: &str = include_str!("icons/voicy-stopped.svg");
 
-/// Writes the icons into `$XDG_RUNTIME_DIR/voicy/icons`, an icon theme
-/// directory, and returns it with their names.
 fn write_icons() -> Result<Icons, String> {
     let theme = files::runtime_dir()?.join("icons");
     let dir = theme.join("hicolor/scalable/status");
@@ -52,7 +42,6 @@ fn write_icons() -> Result<Icons, String> {
     })
 }
 
-/// Shows the tray icon, or says why it can't.
 pub fn spawn(requests: Requests, config: PathBuf, alerts: Alerts) -> Result<Handle, String> {
     Tray {
         listening: false,

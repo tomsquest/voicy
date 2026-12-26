@@ -1,21 +1,16 @@
-//! Diagnostics: records each decoded segment, with the audio around it, so
-//! that a command fired by mistake can be replayed.
-
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 
-use crate::hearing::segments::LONGEST;
+use crate::hearing::segments::LONGEST_COMMAND_SEGMENT_FRAMES;
 use crate::hearing::{Heard, Outcome};
 use crate::sound::{FRAME, Frame, recordings};
 
-/// Audio kept on each side of a segment: about 1 s.
+/// About 1 s.
 const CONTEXT_FRAMES: usize = 63;
 
-/// Records segments into a directory. The files are written on a thread of
-/// their own, once the audio after the segment came: the response to the
-/// segment never waits for them.
+/// The files are written on a thread of their own: the response never waits for them.
 pub struct Recorder {
     window: Window,
     writer: mpsc::Sender<Recording>,
@@ -23,7 +18,6 @@ pub struct Recorder {
 }
 
 impl Recorder {
-    /// Creates `dir` if needed.
     pub fn new(dir: PathBuf) -> Result<Self, String> {
         recordings::create_dir(&dir)?;
         let (writer, done) = mpsc::channel::<Recording>();
@@ -41,14 +35,13 @@ impl Recorder {
         })
     }
 
-    /// Takes the next frame, before the ears do.
+    /// To call before the ears take the frame.
     pub fn push(&mut self, frame: &Frame) {
         let done = self.window.push(frame);
         self.send(done);
     }
 
-    /// Records what was `heard` at the last frame pushed, once the audio after it
-    /// came. Returns the file's name; None for conversation, never recorded.
+    /// None for conversation, never recorded.
     pub fn record(&mut self, heard: &Heard) -> Option<String> {
         let outcome = match heard.outcome {
             Outcome::Obeyed(_) => recordings::OBEYED,
@@ -71,8 +64,6 @@ impl Recorder {
 }
 
 impl Drop for Recorder {
-    /// Writes the recordings still waiting for audio, as they are, and waits
-    /// for the writes: voicy may be quitting.
     fn drop(&mut self) {
         let waiting = self.window.take_waiting();
         self.send(waiting);
@@ -84,12 +75,9 @@ impl Drop for Recorder {
     }
 }
 
-/// The audio around segments: the frames before each, kept as they come,
-/// and the frames after it, waited for.
 struct Window {
     before: usize,
     after: usize,
-    /// The last frames: the context, and the longest segment recorded.
     recent: VecDeque<Frame>,
     waiting: Vec<Recording>,
 }
@@ -97,7 +85,6 @@ struct Window {
 struct Recording {
     name: String,
     samples: Vec<i16>,
-    /// Frames still to come.
     missing: usize,
 }
 
@@ -106,14 +93,13 @@ impl Window {
         Self {
             before,
             after,
-            recent: VecDeque::with_capacity(before + LONGEST),
+            recent: VecDeque::with_capacity(before + LONGEST_COMMAND_SEGMENT_FRAMES),
             waiting: Vec::new(),
         }
     }
 
-    /// Feeds a frame; returns the recordings it completes.
     fn push(&mut self, frame: &Frame) -> Vec<Recording> {
-        if self.recent.len() == self.before + LONGEST {
+        if self.recent.len() == self.before + LONGEST_COMMAND_SEGMENT_FRAMES {
             self.recent.pop_front();
         }
         self.recent.push_back(*frame);
@@ -126,8 +112,6 @@ impl Window {
             .collect()
     }
 
-    /// Starts recording `segment`, the last frames pushed, after the frames
-    /// before it, as many as were kept.
     fn start(&mut self, name: String, segment: &[i16]) {
         let end = self.recent.len().saturating_sub(segment.len() / FRAME);
         let start = end.saturating_sub(self.before);
@@ -163,12 +147,10 @@ mod tests {
     use crate::sys::time::Steps;
     use crate::voice::Voice;
 
-    /// Frame `i` holds `i` in each sample: a recording says which frames it has.
     fn frame(i: usize) -> Frame {
         [i16::try_from(i).unwrap(); FRAME]
     }
 
-    /// The frames in `samples`, by number.
     fn frames(samples: &[i16]) -> Vec<i16> {
         samples
             .as_chunks::<FRAME>()
@@ -178,12 +160,10 @@ mod tests {
             .collect()
     }
 
-    /// These frames, as a segment.
     fn segment(frames: std::ops::Range<usize>) -> Vec<i16> {
         frames.flat_map(frame).collect()
     }
 
-    /// Pushes frame `i`; returns the recordings it completes, with their frames.
     fn push(window: &mut Window, i: usize) -> Vec<(String, Vec<i16>)> {
         let done = window.push(&frame(i));
         done.into_iter()
@@ -201,7 +181,6 @@ mod tests {
     fn a_recording_has_the_frames_around_its_segment() {
         let mut window = Window::new(3, 2);
         pushes(&mut window, 0..10);
-        // The segment: frames 6 to 9, the last pushed.
         window.start("a".into(), &segment(6..10));
         pushes(&mut window, 10..11);
         let a = ("a".into(), vec![3, 4, 5, 6, 7, 8, 9, 10, 11]);
@@ -245,10 +224,10 @@ mod tests {
     #[test]
     fn the_window_keeps_only_what_it_needs() {
         let mut window = Window::new(2, 1);
-        for i in 0..2 * (2 + LONGEST) {
+        for i in 0..2 * (2 + LONGEST_COMMAND_SEGMENT_FRAMES) {
             window.push(&frame(i % 1000));
         }
-        assert_eq!(window.recent.len(), 2 + LONGEST);
+        assert_eq!(window.recent.len(), 2 + LONGEST_COMMAND_SEGMENT_FRAMES);
     }
 
     fn heard(outcome: Outcome, samples: Vec<i16>) -> Heard {

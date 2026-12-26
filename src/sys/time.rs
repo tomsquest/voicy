@@ -1,8 +1,5 @@
-//! The time it is, and the time things take.
-
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// Now, local time, `20261213-163659.042`.
 pub fn local_time() -> String {
     let since = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -27,7 +24,6 @@ pub fn local_time() -> String {
     )
 }
 
-/// What steps took: a response's, or a session's.
 #[derive(Default)]
 pub struct Steps(Vec<(&'static str, Duration)>);
 
@@ -36,21 +32,18 @@ impl Steps {
         self.0.push((name, took));
     }
 
-    /// Runs `step`, and adds what it took.
     pub fn time<T>(&mut self, name: &'static str, step: impl FnOnce() -> T) -> T {
         let (result, took) = timed(step);
         self.add(name, took);
         result
     }
 
-    /// The same, added to what `name` already took.
     pub fn time_more<T>(&mut self, name: &'static str, step: impl FnOnce() -> T) -> T {
         let (result, took) = timed(step);
         self.sum(name, took);
         result
     }
 
-    /// Adds to what `name` already took.
     pub fn sum(&mut self, name: &'static str, took: Duration) {
         match self.0.iter_mut().find(|(other, _)| *other == name) {
             Some((_, total)) => *total += took,
@@ -65,8 +58,7 @@ impl Steps {
             .sum()
     }
 
-    /// `response=106ms silence=48ms decode=58ms`, `total` being the name of the
-    /// first, without the steps that took no time.
+    /// `response=106ms silence=48ms decode=58ms`: `total` names the first.
     pub fn measures(&self, total: &str) -> String {
         let ms = |d: Duration| format!("{:.0}", d.as_secs_f64() * 1000.0);
         let sum = self.0.iter().map(|&(_, took)| took).sum();
@@ -81,7 +73,6 @@ impl Steps {
     }
 }
 
-/// What `step` gives, and what it took.
 pub fn timed<T>(step: impl FnOnce() -> T) -> (T, Duration) {
     let started = Instant::now();
     let result = step();

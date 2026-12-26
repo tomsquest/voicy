@@ -1,40 +1,30 @@
-//! The networks voicy listens with, fetched into ~/.cache/voicy on first use. Each is
-//! a [`Download`], described by the module that runs it.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::sys::check::{self, Finding};
 use crate::sys::{child, files};
 
-/// A zip, which holds a directory called `name`.
 pub struct Download {
     pub name: &'static str,
-    /// The zip's name: `name`, then this.
     pub extension: &'static str,
-    /// The zip's URL, less its name.
     pub site: &'static str,
     /// The sites publish none: these are of the zips as first downloaded.
     pub sha256: &'static str,
 }
 
-/// voicy's release that keeps a copy of each, for when a site fails.
-const BACKUP: &str = "models-2026-12";
+const BACKUP_RELEASE: &str = "models-2026-12";
 
 pub fn cache() -> PathBuf {
     files::xdg_dir("XDG_CACHE_HOME", ".cache").join("voicy")
 }
 
-/// What the cache holds of a download.
 pub enum Cached {
     Ready,
-    /// Only the zip, right or not.
     Zipped(Result<(), String>),
     Missing,
 }
 
 impl Cached {
-    /// The tools that aren't installed, of those that making it ready takes.
     pub fn missing_tools(&self) -> Vec<Finding> {
         let tools = [
             ("curl", "voicy downloads it with it: install curl"),
@@ -50,7 +40,6 @@ impl Cached {
 }
 
 impl Download {
-    /// What the cache holds of it.
     pub fn cached(&self) -> Cached {
         let zip = cache().join(self.zip());
         if cache().join(self.name).exists() {
@@ -62,10 +51,9 @@ impl Download {
         }
     }
 
-    /// Its directory in the cache: downloaded, checked and unzipped, if missing. It
-    /// appears whole or not at all: an interrupted unzip is redone on the next
-    /// run. A zip that fails the check stays, so that the next run doesn't download
-    /// it again from the same site: the service restarts on failure.
+    /// Its directory appears whole or not at all: an interrupted unzip is redone on the
+    /// next run. A zip that fails the check stays, so that the next run doesn't
+    /// download it again from the same site: the service restarts on failure.
     pub fn fetched(&self) -> Result<PathBuf, String> {
         let cache = &cache();
         let name = self.name;
@@ -109,7 +97,6 @@ impl Download {
         format!("{}.{}", self.name, self.extension)
     }
 
-    /// Commands that print the zip: from its site, then from the backups.
     fn sources(&self) -> [Command; 3] {
         let zip = self.zip();
         let curl = |site: &str| {
@@ -124,20 +111,19 @@ impl Download {
         let mut gh = Command::new("sh");
         gh.arg("-c").arg(format!(
             "releases=repos/tomsquest/voicy/releases
-            id=$(gh api $releases/tags/{BACKUP} --jq '.assets[] | select(.name == \"{zip}\").id') &&
+            id=$(gh api $releases/tags/{BACKUP_RELEASE} --jq '.assets[] | select(.name == \"{zip}\").id') &&
             gh api $releases/assets/$id -H 'Accept: application/octet-stream'"
         ));
         [
             curl(self.site),
             curl(&format!(
-                "https://github.com/tomsquest/voicy/releases/download/{BACKUP}"
+                "https://github.com/tomsquest/voicy/releases/download/{BACKUP_RELEASE}"
             )),
             gh,
         ]
     }
 }
 
-/// Writes to `zip` what the first of `sources` with the right zip prints.
 fn fetch(
     zip: &Path,
     sha256: &str,
@@ -147,7 +133,6 @@ fn fetch(
     let part = zip.with_extension("zip.part");
     let mut errors = vec![];
     for mut source in sources {
-        // Shown to the user: the log has the whole command.
         let program = source.get_program().display().to_string();
         eprintln!("downloading {}: {source:?}", zip.display());
         let printed = std::fs::File::create(&part)
@@ -166,8 +151,7 @@ fn fetch(
     Err(format!("no download worked: {}", errors.join("; ")))
 }
 
-/// Whether the file is the one expected; the outer error when it can't be told:
-/// downloading it again wouldn't help.
+/// The outer error: it can't be told, and downloading it again wouldn't help.
 fn check_sha256(file: &Path, expected: &str) -> Result<Result<(), String>, String> {
     // On stdin: given a path with a \ or a newline, sha256sum escapes its line.
     let out = Command::new("sha256sum")
@@ -194,7 +178,6 @@ mod tests {
     use super::*;
     use crate::fixtures::TempDir;
 
-    /// The sha256 of "abc".
     const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
     #[test]

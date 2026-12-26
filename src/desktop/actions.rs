@@ -1,6 +1,3 @@
-//! Does what a command asks for, away from the listening thread: an action may
-//! take long, and voicy goes on listening.
-
 use std::process;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,23 +11,19 @@ use crate::log;
 use crate::sys::time::Steps;
 use crate::sys::{child, warn};
 
-/// When dropped, the actions not started yet are.
+/// Once dropped, the actions not started yet never are.
 pub struct Actor(Arc<Tools>);
 
 struct Tools {
     commands: Vec<Command>,
     switcher: Switcher,
     browser: Browser,
-    /// Plugged in only when a command presses keys.
     keyboard: Option<Keyboard>,
-    /// voicy no longer listens.
     stopped: AtomicBool,
     alerts: Alerts,
 }
 
-/// Why a command's actions aren't all done.
 enum Unfinished<'a> {
-    /// voicy stopped listening before this one.
     Stopped(&'a Action),
     Failed(&'a Action, String),
 }
@@ -57,8 +50,8 @@ impl Actor {
         }))
     }
 
-    /// Starts command `i`'s actions, on a thread of their own: one that never
-    /// ends doesn't hold back the next command. Logs what they took.
+    /// On a thread of their own: one that never ends doesn't hold back the next
+    /// command.
     pub fn start(&self, i: usize) {
         let tools = Arc::clone(&self.0);
         std::thread::spawn(move || {
@@ -100,7 +93,6 @@ impl Tools {
         Ok(())
     }
 
-    /// Does one action; waits for its end, unless it is the last.
     fn one(&self, action: &Action, last: bool) -> Result<(), String> {
         match action {
             Action::Switch(app) => {

@@ -1,6 +1,3 @@
-//! `voicy config edit` and `check`: opens the config in the user's editor, and
-//! checks it.
-
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
@@ -13,8 +10,6 @@ use crate::config::Config;
 use crate::speech::{Model, Recognizer};
 use crate::sys::child;
 
-/// Edits the config, writing the default one first if there is none, until
-/// it is right or the user gives up.
 pub fn edit(path: &Path) -> Result<(), String> {
     Config::create(path)?;
     let Some(editor) = editor() else {
@@ -63,7 +58,6 @@ pub fn edit(path: &Path) -> Result<(), String> {
     service::reload()
 }
 
-/// Checks the config, without the editor.
 pub fn check(path: &Path) -> Result<(), String> {
     let problems = Check::of(path).problems;
     if problems.is_empty() {
@@ -83,7 +77,6 @@ fn editor() -> Option<String> {
 
 struct Check {
     problems: Vec<String>,
-    /// voicy won't listen with this config.
     broken: bool,
 }
 
