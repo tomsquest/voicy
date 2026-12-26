@@ -514,7 +514,6 @@ mod tests {
         let sure: Vec<Doubt> = (0..=samples.len())
             .step_by(SHIFT)
             .map(|end| recognizer.decide(&samples[..end]))
-            .filter(|decision| decision.confidence >= Some(0.6))
             .map(|decision| decision.doubt)
             .filter(|&doubt| doubt <= Doubt::WordUnfinished)
             .collect();
