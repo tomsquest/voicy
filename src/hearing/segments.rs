@@ -11,8 +11,8 @@ const EARLY_SILENCE: Duration = FRAME_DURATION.saturating_mul(EARLY_SILENCE_FRAM
 /// was then obeyed after 2 questions of 129; at 48 ms, after 12 of 141: "kit c", of
 /// "kit claude", passes for "kit code".
 const LONG_PAUSE_FRAMES: u32 = 7;
-/// 304 ms. Shorter cuts a command in two at a pause in it; longer hears no better.
-const END_SILENCE_FRAMES: u32 = 19;
+/// 400 ms. Shorter cuts a command in two at a pause in it; longer hears no better.
+const END_SILENCE_FRAMES: u32 = 25;
 const END_SILENCE: Duration = FRAME_DURATION.saturating_mul(END_SILENCE_FRAMES);
 /// Shorter speech is a noise: a click, a cough.
 pub const SHORTEST_COMMAND: Duration = Duration::from_millis(200);

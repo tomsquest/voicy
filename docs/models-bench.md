@@ -152,7 +152,9 @@ What we learnt:
 - **Try noise that never stops.** voicy ended speech at a lower threshold than the one it
   starts at. That helps when the noise starts 2.5 s before the command, as in our bench: 42
   missed of 207, not 51. But live, the fans never stop, and passed for speech without an end.
-  With one threshold, 6 dB below the voice, 117 commands of 200 are heard right, not 97.
+  With one threshold, speech ends after 400 ms of silence, not 304, or a command is cut in
+  two when a noise starts: 24 missed of 210, not 19. With both, and the limits above, 106
+  commands of 200 are heard right in fans that never stop, 6 dB below the voice, not 93.
 
 Tried, and dropped:
 
