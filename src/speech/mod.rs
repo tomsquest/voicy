@@ -43,7 +43,7 @@ const LONGER_COMMAND_MARGIN: f32 = 5.0;
 /// "close". From 1.5 on, it costs more commands and stops nothing else.
 const LAST_SOUND_MARGIN: f32 = 1.0;
 /// For a French word one sound away to have been said instead: "kit close", not "kit
-/// claude". At 4, 3 of 16 "kit close" pass: see docs/models-bench.md.
+/// claude". At 4, 3 of 16 "kit close" pass.
 const OTHER_WORD_MARGIN: f32 = 2.0;
 
 /// The worst last, for `Ord`.
@@ -233,10 +233,6 @@ impl Recognizer {
             self.features.push(features);
             (self.hearing).hear(&features, &self.model.acoustic, &self.spotter, voice);
         }
-    }
-
-    pub fn near_end(&self) -> bool {
-        self.spotter.near_end(&self.hearing.progress)
     }
 
     pub fn decide(&mut self, samples: &[i16]) -> Decision {
@@ -518,7 +514,7 @@ mod tests {
         let sure: Vec<Doubt> = (0..=samples.len())
             .step_by(SHIFT)
             .map(|end| recognizer.decide(&samples[..end]))
-            .filter(|decision| decision.confidence >= Some(0.6))
+            .filter(|decision| decision.command.is_some())
             .map(|decision| decision.doubt)
             .filter(|&doubt| doubt <= Doubt::WordUnfinished)
             .collect();

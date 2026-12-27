@@ -66,7 +66,7 @@ impl Judge {
     ) -> Option<Heard> {
         (stats.steps).time_more("follow", || self.recognizer.follow(&segment.samples));
         let look = match moment {
-            Moment::Speech => self.eager.is_due(segment.speech) && self.recognizer.near_end(),
+            Moment::Speech => self.eager.is_due(segment.speech),
             Moment::Quiet => false,
             Moment::Pause | Moment::LongPause | Moment::End => true,
         };

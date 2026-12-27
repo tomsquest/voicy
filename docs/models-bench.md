@@ -14,7 +14,8 @@ locally, on the CPU.
 A command is obeyed when all of this holds:
 
 1. **It sounds like the phrase**: nearly as well as the likeliest chain of French sounds does.
-   That is the confidence, and `min_confidence` its limit.
+   That is the confidence, and `min_confidence` its limit. It is 0.6 when the phrase falls
+   short by 2 nats per sound, or its first word, if it has several, by 8.
 2. **It isn't another command**: the second best is at least 2 nats behind.
 3. **It isn't a neighbouring word**: no French word one sound away fits better, by 2 nats.
    Before the user stops speaking, one that only differs at its end must fit less well, by
@@ -28,7 +29,7 @@ voicy, whole, against the last one with libvosk (1.8). One user's 469 commands a
 words, over twelve days. Any voice obeyed, in both; `min_confidence` as used with each, 0.6
 then 0.5. The noise is the laptop's own fans, or strangers on the radio, added to the recordings.
 
-| Failed | libvosk | voicy now | |
+| Failed | libvosk | voicy 1.11 | |
 |---|---|---|---|
 | "kit" commands, as recorded, of 293 | 9 | 12 | may be chance |
 | "kit", fans 14 dB below the voice, of 209 | 29 | 21 | may be chance, p = 0.08 |
@@ -93,8 +94,8 @@ days: 294 commands, with ordinary speech between them, and 4.8 hours without any
 | RAM | 150 MB | **38 MB** |
 | New words | no | **yes** |
 
-The limits were chosen on these recordings. Chosen on half of the days, others did
-no better on the other half. On 33 scripted "go" commands that no choice was made on,
+The limits of that version were chosen on these recordings. Chosen on half of the days,
+others did no better on the other half. On 33 scripted "go" commands that no choice was made on,
 libvosk misses 3, the sounds 2, and neither takes one for another. On 96 scripted "kit",
 recorded once all was chosen, libvosk fails 4 and the sounds 7: 3 of these were "gchat",
 said in ways voicy didn't know. It does now, and fails 4, but these takes prove nothing more.
@@ -140,6 +141,20 @@ What we learnt:
   decode it again: of first commands, half as many are missed. In loud noise, take the steady
   part of it away first. Doing so all the time is worse: far voices get clearer, and voicy
   believes the user still speaks.
+- **Don't tune the limits on one prefix.** Six of them, for each word and for the phrase, were
+  mostly chosen on "go". Two do as well: 2 nats per sound, and 8 for the first word. "kit"
+  commands missed: 9 of 294, not 11; phrases without a prefix, obeyed by mistake in 2 hours of
+  public speech: 14, not 40. Without the limit on the first word, 81 of 240 commands said
+  without their "kit" are obeyed; with it, none. By synthetic voices,
+  long first words such as "jarvis" or "copilote" do as well: 60 commands missed of 198, not
+  58. The cost, by them too: 14 of 131 phrases said without one of their words are obeyed,
+  not 10.
+- **Try noise that never stops.** voicy ended speech at a lower threshold than the one it
+  starts at. That helps when the noise starts 2.5 s before the command, as in our bench: 42
+  missed of 207, not 51. But live, the fans never stop, and passed for speech without an end.
+  With one threshold, speech ends after 400 ms of silence, not 304, or a command is cut in
+  two when a noise starts: 24 missed of 210, not 19. With both, and the limits above, 106
+  commands of 200 are heard right in fans that never stop, 6 dB below the voice, not 93.
 
 Tried, and dropped:
 

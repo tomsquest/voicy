@@ -1,39 +1,23 @@
 //! Finds phrases among sounds. Each phrase, a chain of phones, competes with
 //! any other sounds, chained as French words chain them: what the phrase's best
 //! path lacks to be the best of all is its mismatch, 0 when it is exactly what
-//! was said. Each word must be there, not only most of the phrase.
+//! was said. The first word must be there, not only most of the phrase.
 
 use std::ops::Range;
 
 use super::lexicon::{self, Lexicon, PHONES, Phone, SILENCE, Scores, Sound};
 
-// The limits are mismatches, in nats, chosen on the recordings of docs/models-bench.md.
-
-const WORD_LIMIT: f32 = 15.0;
-/// For up to 3 sounds. Lower, as the other words may be said without the first: "le
-/// terminal", for "kit terminal".
+/// The mismatch allowed for each sound of a phrase, in nats. At 1.5, voicy misses more
+/// commands; at 2.5, it obeys more often by mistake.
+const LIMIT_PER_SOUND: f32 = 2.0;
+/// That of the first word of several, in nats: the others may be said without it, "le
+/// terminal" for "kit terminal". At 6, voicy misses more commands; at 10, it starts to
+/// obey without the first word.
 const FIRST_WORD_LIMIT: f32 = 8.0;
-const FIRST_WORD_PER_SOUND: f32 = 1.0;
-/// For up to [`PHRASE_SOUNDS`].
-const PHRASE_LIMIT: f32 = 14.0;
-const PHRASE_SOUNDS: usize = 7;
-const PHRASE_PER_SOUND: f32 = 2.0;
 const CONFIDENCE_AT_LIMIT: f32 = 0.6;
-
-/// In frames of 30 ms: the longest silence between two words, and how long a
-/// phrase lasts at most, by sound.
-const LONGEST_GAP: u8 = 10;
-const SLOWEST: usize = 6;
-/// Two phrases that start less than this apart, in frames, are heard in the
-/// same sounds.
-const SAME_START: usize = 3;
-/// In nats.
-const LOST_BEHIND: f32 = 60.0;
-/// The sounds before the end of a phrase from which it may be over: some are
-/// said, but not scored yet.
-const NEAR_END: u8 = 4;
-/// That of a phrase of 14 sounds.
-const NEAR_END_LIMIT: f32 = PHRASE_LIMIT + 7.0 * PHRASE_PER_SOUND;
+/// 90 ms, less than any word lasts: "code rouge", begun at the "code" of "kit code",
+/// isn't a longer "kit code".
+const SAME_START_FRAMES: usize = 3;
 
 const NEVER: f32 = f32::NEG_INFINITY;
 /// Ends a chain of [`Progress::heard`].
@@ -62,13 +46,10 @@ struct Node {
     cost: f32,
     /// None for the first one, which follows any sounds.
     from: Vec<usize>,
-    /// The mismatch allowed for its word.
-    limit: f32,
     silence: bool,
-    /// For a silence, that of the word before.
-    word: usize,
-    /// Sounds still to come after it.
-    left: u8,
+    /// A sound of the first word, when others follow it.
+    first_word: bool,
+    ends_phrase: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -77,24 +58,21 @@ struct Path {
     score: f32,
     /// What its phones cost, included in the score.
     cost: f32,
-    /// The score when its current word started.
-    before_word: f32,
-    /// The worst word so far, relative to its limit.
-    worst: f32,
+    /// The score when it started.
+    before: f32,
+    /// The mismatch of its first word, once said.
+    first_word: f32,
     start: u32,
-    /// Its frames that aren't silence.
-    voiced: u32,
     /// Frames of the silence it is in.
-    quiet: u8,
+    quiet: u32,
 }
 
 const NO_PATH: Path = Path {
     score: NEVER,
     cost: 0.0,
-    before_word: 0.0,
-    worst: 0.0,
+    before: 0.0,
+    first_word: 0.0,
     start: 0,
-    voiced: 0,
     quiet: 0,
 };
 
@@ -177,18 +155,14 @@ impl Spotter {
             let (first, next) = node.scores;
             let mut stay = before[i];
             stay.score += scores[usize::from(next)] - best;
-            stay.quiet += u8::from(node.silence);
+            stay.quiet += u32::from(node.silence);
             let mut enter = self.entering(node, &before, progress.frame);
             enter.score += scores[usize::from(first)] - best;
-            let mut path = if stay.score >= enter.score {
+            progress.paths[i] = if stay.score >= enter.score {
                 stay
             } else {
                 enter
             };
-            path.voiced += u32::from(!node.silence);
-            let lost = path.score < -LOST_BEHIND
-                || (path.quiet > LONGEST_GAP && node.left > 0 && !node.from.is_empty());
-            progress.paths[i] = if lost { NO_PATH } else { path };
         }
         progress.frame += 1;
         if let Some(found) = self.found(progress)
@@ -211,15 +185,12 @@ impl Spotter {
         };
         let last = &self.nodes[from];
         let mut path = before[from];
-        path.quiet = u8::from(node.silence);
+        path.quiet = u32::from(node.silence);
         if last.from.is_empty() {
             path.start = frame;
-            path.voiced = 0;
-            path.before_word = path.score;
-        } else if !last.silence && (node.silence || node.word != last.word) {
-            path = path.after_word(last);
-        } else if last.silence {
-            path.before_word = path.score;
+            path.before = path.score;
+        } else if last.first_word && !node.first_word {
+            path.first_word = path.before - path.score;
         }
         path.score -= node.cost;
         path.cost += node.cost;
@@ -252,38 +223,34 @@ impl Spotter {
 
     fn found_in(&self, phrases: &[Phrase], progress: &Progress) -> impl Iterator<Item = Found> {
         phrases.iter().enumerate().filter_map(|(i, phrase)| {
-            let (node, mut path) = (self.paths(phrase, progress))
-                .filter(|(node, _)| node.left == 0)
-                .max_by(|a, b| a.1.score.total_cmp(&b.1.score))
-                .map(|(node, path)| (node, *path))?;
-            if path.score == NEVER || path.voiced as usize > SLOWEST * phrase.sounds {
+            let mut path = (self.paths(phrase, progress))
+                .filter(|(node, _)| node.ends_phrase)
+                .map(|(_, path)| *path)
+                .max_by(|a, b| a.score.total_cmp(&b.score))?;
+            if path.score == NEVER {
                 return None;
             }
             // Short of the best path, maybe within a word.
             path.score -= progress.ahead;
-            if !node.silence {
-                path = path.after_word(node);
-            }
             #[expect(clippy::cast_precision_loss, reason = "a few sounds")]
-            let more = phrase.sounds.saturating_sub(PHRASE_SOUNDS) as f32;
-            let whole = -path.score / (PHRASE_LIMIT + PHRASE_PER_SOUND * more);
-            let mismatch = path.worst.max(whole).max(0.0);
+            let whole = -path.score / (LIMIT_PER_SOUND * phrase.sounds as f32);
+            let mismatch = whole.max(path.first_word / FIRST_WORD_LIMIT).max(0.0);
             Some(Found {
                 phrase: i,
                 confidence: (1.0 - (1.0 - CONFIDENCE_AT_LIMIT) * mismatch * mismatch).max(0.0),
                 likelihood: path.score + path.cost,
-                said: path.start as usize..progress.frame as usize - usize::from(path.quiet),
+                said: path.start as usize..(progress.frame - path.quiet) as usize,
             })
         })
     }
 
-    /// Each phrase begun but not over, from about the frame `start`, and how
-    /// likely the sound is if it is this one.
+    /// Each phrase begun at about the frame `start` but not over, and how likely the sound
+    /// is if it is this one.
     pub fn begun(&self, progress: &Progress, start: usize) -> impl Iterator<Item = (usize, f32)> {
         self.phrases.iter().enumerate().map(move |(i, phrase)| {
             let likelihood = (self.paths(phrase, progress))
-                .filter(|(node, _)| node.left > 0 && !node.from.is_empty())
-                .filter(|(_, path)| (path.start as usize).abs_diff(start) <= SAME_START)
+                .filter(|(node, _)| !node.ends_phrase && !node.from.is_empty())
+                .filter(|(_, path)| (path.start as usize).abs_diff(start) <= SAME_START_FRAMES)
                 .map(|(_, path)| path.score + path.cost - progress.ahead)
                 .fold(NEVER, f32::max);
             (i, likelihood)
@@ -297,13 +264,6 @@ impl Spotter {
     ) -> impl Iterator<Item = (&'a Node, &'a Path)> + use<'a> {
         let nodes = phrase.nodes.clone();
         self.nodes[nodes.clone()].iter().zip(&progress.paths[nodes])
-    }
-
-    pub fn near_end(&self, progress: &Progress) -> bool {
-        let asked = self.phrases.last().map_or(0, |phrase| phrase.nodes.end);
-        (self.nodes[..asked].iter().zip(&progress.paths)).any(|(node, path)| {
-            node.left <= NEAR_END && path.score > -NEAR_END_LIMIT && path.worst <= 1.0
-        })
     }
 
     pub fn sounds(progress: &Progress) -> Vec<Vec<Sound>> {
@@ -331,55 +291,36 @@ impl Spotter {
     }
 }
 
-impl Path {
-    fn after_word(mut self, node: &Node) -> Self {
-        self.worst = self.worst.max((self.before_word - self.score) / node.limit);
-        self.before_word = self.score;
-        self
-    }
-}
-
 impl Phrase {
     fn new(words: &Words, lexicon: &Lexicon, nodes: &mut Vec<Node>) -> Option<Self> {
         let shortest = |ways: &Vec<Vec<Sound>>| ways.iter().map(Vec::len).min().unwrap_or(0);
-        let lengths: Vec<usize> = words.iter().map(shortest).collect();
         let start = nodes.len();
-        let mut add = |last, phone, from, word, limit, left: usize| {
+        let mut add = |last, phone, from, first_word, ends_phrase| {
             nodes.push(Node {
                 scores: lexicon.scores(last, phone)?,
                 cost: lexicon.cost(last, phone),
                 from,
-                limit,
                 silence: phone == SILENCE,
-                word,
-                left: u8::try_from(left).unwrap_or(u8::MAX),
+                first_word,
+                ends_phrase,
             });
             Some(nodes.len() - 1)
         };
-        let sounds: usize = lengths.iter().sum();
         // The nodes that the next word may follow, by phone.
-        let mut before: Vec<(Phone, Vec<usize>)> = vec![(
-            SILENCE,
-            vec![add(0, SILENCE, vec![], 0, WORD_LIMIT, sounds)?],
-        )];
+        let mut before: Vec<(Phone, Vec<usize>)> =
+            vec![(SILENCE, vec![add(0, SILENCE, vec![], false, false)?])];
         for (w, ways) in words.iter().enumerate() {
-            #[expect(clippy::cast_precision_loss, reason = "a few sounds")]
-            let limit = if w == 0 && words.len() > 1 {
-                (FIRST_WORD_LIMIT + FIRST_WORD_PER_SOUND * lengths[0].saturating_sub(3) as f32)
-                    .min(WORD_LIMIT)
-            } else {
-                WORD_LIMIT
-            };
-            let after: usize = lengths[w + 1..].iter().sum();
+            let first_word = w == 0 && words.len() > 1;
+            let last_word = w + 1 == words.len();
             let mut ends: Vec<(Phone, Vec<usize>)> = vec![];
             for way in ways {
                 let phones: Vec<Phone> = lexicon::placed(way).collect();
                 let mut last: Vec<(Phone, Vec<usize>)> = before.clone();
                 for (i, &phone) in phones.iter().enumerate() {
-                    let left = after + phones.len() - 1 - i;
+                    let ends_phrase = last_word && i + 1 == phones.len();
                     let here = last
                         .into_iter()
-                        .map(|(last, from)| add(last, phone, from, w, limit, left))
+                        .map(|(last, from)| add(last, phone, from, first_word, ends_phrase))
                         .collect::<Option<Vec<_>>>()?;
                     last = vec![(phone, here)];
                 }
@@ -392,14 +333,14 @@ impl Phrase {
             }
             let silences = ends
                 .iter()
-                .map(|(phone, from)| add(*phone, SILENCE, from.clone(), w, limit, after))
+                .map(|(phone, from)| add(*phone, SILENCE, from.clone(), false, last_word))
                 .collect::<Option<Vec<_>>>()?;
             before = ends;
             before.push((SILENCE, silences));
         }
         Some(Self {
             nodes: start..nodes.len(),
-            sounds,
+            sounds: words.iter().map(shortest).sum(),
         })
     }
 }

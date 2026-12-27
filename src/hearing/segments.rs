@@ -4,10 +4,6 @@ use std::time::Duration;
 
 use crate::sound::{FRAME, FRAME_DURATION, Frame, SAMPLE_RATE};
 
-/// Under it, a frame also counts as quiet, for a pause.
-const START_PROBABILITY: f32 = 0.5;
-/// Speech fades slowly, about 100 ms from [`START_PROBABILITY`] to this.
-const END_PROBABILITY: f32 = 0.35;
 /// 48 ms. From 32 to 96 ms, voicy errs as much.
 const EARLY_SILENCE_FRAMES: u32 = 3;
 const EARLY_SILENCE: Duration = FRAME_DURATION.saturating_mul(EARLY_SILENCE_FRAMES);
@@ -15,8 +11,8 @@ const EARLY_SILENCE: Duration = FRAME_DURATION.saturating_mul(EARLY_SILENCE_FRAM
 /// was then obeyed after 2 questions of 129; at 48 ms, after 12 of 141: "kit c", of
 /// "kit claude", passes for "kit code".
 const LONG_PAUSE_FRAMES: u32 = 7;
-/// 304 ms. Shorter cuts a command in two at a pause in it; longer hears no better.
-const END_SILENCE_FRAMES: u32 = 19;
+/// 400 ms. Shorter cuts a command in two at a pause in it; longer hears no better.
+const END_SILENCE_FRAMES: u32 = 25;
 const END_SILENCE: Duration = FRAME_DURATION.saturating_mul(END_SILENCE_FRAMES);
 /// Shorter speech is a noise: a click, a cough.
 pub const SHORTEST_COMMAND: Duration = Duration::from_millis(200);
@@ -111,18 +107,17 @@ pub struct Segmenter {
 struct Current {
     segment: Segment,
     start: u32,
-    quiet: u32,
     last_speech: u32,
     ended: bool,
 }
 
 impl Segmenter {
     pub fn push(&mut self, frame: &Frame) -> Option<(Moment, &Segment)> {
-        let speech_prob = self.detector.predict(&frame[..]).as_f32();
-        self.push_heard(frame, speech_prob)
+        let voice = self.detector.predict(&frame[..]).is_voice();
+        self.push_heard(frame, voice)
     }
 
-    fn push_heard(&mut self, frame: &Frame, speech_prob: f32) -> Option<(Moment, &Segment)> {
+    fn push_heard(&mut self, frame: &Frame, voice: bool) -> Option<(Moment, &Segment)> {
         let now = self.frame;
         self.frame += 1;
 
@@ -134,7 +129,7 @@ impl Segmenter {
         if let Some(current) = &mut self.current {
             current.segment.samples.extend_from_slice(frame);
         } else {
-            if speech_prob < START_PROBABILITY {
+            if !voice {
                 return None;
             }
             self.current = Some(Current {
@@ -144,33 +139,28 @@ impl Segmenter {
                     speech: Duration::ZERO,
                 },
                 start: now,
-                quiet: 0,
                 last_speech: now,
                 ended: false,
             });
         }
 
         let current = self.current.as_mut()?;
-        if speech_prob >= END_PROBABILITY {
+        if voice {
             current.last_speech = now;
             self.preroll.clear();
         }
-        current.quiet = if speech_prob < START_PROBABILITY {
-            current.quiet + 1
-        } else {
-            0
-        };
         let end = current.last_speech + 1;
         current.segment.speech = FRAME_DURATION * (end - current.start);
-        current.ended = now - current.last_speech >= END_SILENCE_FRAMES
-            || now + 1 - current.start >= MAX_SEGMENT_FRAMES;
+        let quiet = now - current.last_speech;
+        current.ended =
+            quiet >= END_SILENCE_FRAMES || now + 1 - current.start >= MAX_SEGMENT_FRAMES;
         let moment = if current.ended {
             Moment::End
-        } else if current.quiet == 0 {
+        } else if quiet == 0 {
             Moment::Speech
-        } else if current.quiet == EARLY_SILENCE_FRAMES {
+        } else if quiet == EARLY_SILENCE_FRAMES {
             Moment::Pause
-        } else if current.quiet == LONG_PAUSE_FRAMES {
+        } else if quiet == LONG_PAUSE_FRAMES {
             Moment::LongPause
         } else {
             Moment::Quiet
@@ -196,28 +186,27 @@ pub fn speeches(frames: &[Frame]) -> Vec<Vec<i16>> {
 mod tests {
     use super::*;
 
-    const SPEECH: f32 = 0.9;
-    const FADING: f32 = 0.4;
-    const SILENCE: f32 = 0.0;
+    const VOICE: bool = true;
+    const SILENCE: bool = false;
 
-    fn feed(segmenter: &mut Segmenter, prob: f32, n: u32) -> Vec<Segment> {
+    fn feed(segmenter: &mut Segmenter, voice: bool, n: u32) -> Vec<Segment> {
         (0..n)
-            .filter_map(|_| match segmenter.push_heard(&[0; FRAME], prob)? {
+            .filter_map(|_| match segmenter.push_heard(&[0; FRAME], voice)? {
                 (Moment::End, segment) => Some(segment.clone()),
                 _ => None,
             })
             .collect()
     }
 
-    fn count(segmenter: &mut Segmenter, moment: Moment, prob: f32, n: u32) -> usize {
+    fn count(segmenter: &mut Segmenter, moment: Moment, voice: bool, n: u32) -> usize {
         (0..n)
-            .filter_map(|_| Some(segmenter.push_heard(&[0; FRAME], prob)?.0))
+            .filter_map(|_| Some(segmenter.push_heard(&[0; FRAME], voice)?.0))
             .filter(|&other| other == moment)
             .count()
     }
 
-    fn pauses(segmenter: &mut Segmenter, prob: f32, n: u32) -> usize {
-        count(segmenter, Moment::Pause, prob, n)
+    fn pauses(segmenter: &mut Segmenter, voice: bool, n: u32) -> usize {
+        count(segmenter, Moment::Pause, voice, n)
     }
 
     #[test]
@@ -230,7 +219,7 @@ mod tests {
     fn speech_then_silence_makes_one_segment() {
         let mut s = Segmenter::default();
         assert!(feed(&mut s, SILENCE, 100).is_empty());
-        assert!(feed(&mut s, SPEECH, 50).is_empty());
+        assert!(feed(&mut s, VOICE, 50).is_empty());
         let segments = feed(&mut s, SILENCE, END_SILENCE_FRAMES);
         assert_eq!(segments.len(), 1);
         let segment = &segments[0];
@@ -245,7 +234,7 @@ mod tests {
         let mut s = Segmenter::default();
         feed(&mut s, SILENCE, 100);
         for _ in 0..50 {
-            s.push_heard(&[1; FRAME], SPEECH);
+            s.push_heard(&[1; FRAME], VOICE);
         }
         let segment = feed(&mut s, SILENCE, END_SILENCE_FRAMES).remove(0);
         let start = segment.first(30);
@@ -258,9 +247,9 @@ mod tests {
     #[test]
     fn a_short_pause_doesnt_split_a_segment() {
         let mut s = Segmenter::default();
-        feed(&mut s, SPEECH, 20);
+        feed(&mut s, VOICE, 20);
         assert!(feed(&mut s, SILENCE, END_SILENCE_FRAMES - 1).is_empty());
-        feed(&mut s, SPEECH, 20);
+        feed(&mut s, VOICE, 20);
         let segments = feed(&mut s, SILENCE, END_SILENCE_FRAMES);
         assert_eq!(segments.len(), 1);
         assert_eq!(
@@ -272,46 +261,38 @@ mod tests {
     #[test]
     fn each_silence_makes_one_pause() {
         let mut s = Segmenter::default();
-        assert_eq!(pauses(&mut s, SPEECH, 20), 0);
+        assert_eq!(pauses(&mut s, VOICE, 20), 0);
         assert_eq!(pauses(&mut s, SILENCE, EARLY_SILENCE_FRAMES - 1), 0);
-        assert_eq!(pauses(&mut s, SPEECH, 5), 0);
+        assert_eq!(pauses(&mut s, VOICE, 5), 0);
         assert_eq!(pauses(&mut s, SILENCE, 10), 1);
-        assert_eq!(pauses(&mut s, SPEECH, 5), 0);
+        assert_eq!(pauses(&mut s, VOICE, 5), 0);
         assert_eq!(pauses(&mut s, SILENCE, 10), 1);
     }
 
     #[test]
     fn a_pause_that_lasts_makes_one_long_pause() {
         let mut s = Segmenter::default();
-        let long_pauses = |s: &mut _, prob, n| count(s, Moment::LongPause, prob, n);
+        let long_pauses = |s: &mut _, voice, n| count(s, Moment::LongPause, voice, n);
         for _ in 0..2 {
-            assert_eq!(long_pauses(&mut s, SPEECH, 20), 0);
+            assert_eq!(long_pauses(&mut s, VOICE, 20), 0);
             assert_eq!(long_pauses(&mut s, SILENCE, LONG_PAUSE_FRAMES - 1), 0);
             assert_eq!(long_pauses(&mut s, SILENCE, 5), 1);
         }
     }
 
     #[test]
-    fn fading_speech_pauses_a_segment_but_doesnt_end_it() {
-        let mut s = Segmenter::default();
-        feed(&mut s, SPEECH, 20);
-        assert_eq!(pauses(&mut s, FADING, EARLY_SILENCE_FRAMES), 1);
-        assert!(feed(&mut s, FADING, END_SILENCE_FRAMES).is_empty());
-    }
-
-    #[test]
     fn a_segment_right_after_another_has_the_silence_between_them() {
         let mut s = Segmenter::default();
-        feed(&mut s, SPEECH, 10);
+        feed(&mut s, VOICE, 10);
         feed(&mut s, SILENCE, END_SILENCE_FRAMES);
-        let (_, segment) = s.push_heard(&[0; FRAME], SPEECH).unwrap();
+        let (_, segment) = s.push_heard(&[0; FRAME], VOICE).unwrap();
         assert_eq!(segment.samples.len(), PREROLL_FRAMES * FRAME);
     }
 
     #[test]
     fn endless_speech_is_cut() {
         let mut s = Segmenter::default();
-        let segments = feed(&mut s, SPEECH, MAX_SEGMENT_FRAMES + 10);
+        let segments = feed(&mut s, VOICE, MAX_SEGMENT_FRAMES + 10);
         assert_eq!(segments.len(), 1);
         assert_eq!(segments[0].speech, FRAME_DURATION * MAX_SEGMENT_FRAMES);
     }
