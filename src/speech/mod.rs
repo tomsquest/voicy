@@ -322,7 +322,7 @@ impl Recognizer {
         let ending = self.spotter.ending(progress);
         let other = self.spotter.other(progress).max(ending);
         let longer = || {
-            (self.spotter.begun(progress))
+            (self.spotter.begun(progress, found.said.start))
                 .filter(|(other, _)| self.phrases[*other].1 != *command)
                 .any(|(other, likelihood)| {
                     found.likelihood - likelihood < LONGER_COMMAND_MARGIN

@@ -15,6 +15,9 @@ const LIMIT_PER_SOUND: f32 = 2.0;
 /// obey without the first word.
 const FIRST_WORD_LIMIT: f32 = 8.0;
 const CONFIDENCE_AT_LIMIT: f32 = 0.6;
+/// 90 ms, less than any word lasts: "code rouge", begun at the "code" of "kit code",
+/// isn't a longer "kit code".
+const SAME_START_FRAMES: usize = 3;
 
 const NEVER: f32 = f32::NEG_INFINITY;
 /// Ends a chain of [`Progress::heard`].
@@ -241,11 +244,13 @@ impl Spotter {
         })
     }
 
-    /// Each phrase begun but not over, and how likely the sound is if it is this one.
-    pub fn begun(&self, progress: &Progress) -> impl Iterator<Item = (usize, f32)> {
+    /// Each phrase begun at about the frame `start` but not over, and how likely the sound
+    /// is if it is this one.
+    pub fn begun(&self, progress: &Progress, start: usize) -> impl Iterator<Item = (usize, f32)> {
         self.phrases.iter().enumerate().map(move |(i, phrase)| {
             let likelihood = (self.paths(phrase, progress))
                 .filter(|(node, _)| !node.ends_phrase && !node.from.is_empty())
+                .filter(|(_, path)| (path.start as usize).abs_diff(start) <= SAME_START_FRAMES)
                 .map(|(_, path)| path.score + path.cost - progress.ahead)
                 .fold(NEVER, f32::max);
             (i, likelihood)
