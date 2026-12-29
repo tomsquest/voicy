@@ -24,7 +24,7 @@ const TRIED_CONFIDENCES: [f64; 5] = [0.5, 0.6, 0.7, 0.8, 0.9];
 
 pub fn run(path: &Path, dir: Option<PathBuf>) -> Result<(), String> {
     let config = Config::load(path)?;
-    let model = Model::load()?;
+    let model = Model::load(config.language)?;
     // A folder's voice is left unlearnt: which microphone heard it is unknown.
     let (dir, recorded) = if let Some(dir) = dir {
         (dir, None)

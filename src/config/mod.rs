@@ -24,6 +24,10 @@ pub struct Config {
     /// Where the editor finds this schema. voicy writes it next to the config.
     #[serde(default, rename = "$schema")]
     _schema: Option<String>,
+    /// Default: "fr". The language of your triggers, "fr" or "en". Each has its own
+    /// speech model, 41 MB, which voicy downloads the first time.
+    #[serde(default)]
+    pub language: Language,
     /// Default: 0.6. How sure voicy must be of a command, from 0 to 1: 1 when what
     /// it heard sounds just like the phrase, 0.6 at the limit of what passes for it.
     /// Below this, the command is ignored, and the notification asks "Switch to
@@ -56,6 +60,15 @@ pub struct Config {
     /// The commands, as many as you like.
     #[schemars(length(min = 1))]
     pub commands: Vec<Command>,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+pub enum Language {
+    #[default]
+    #[serde(rename = "fr")]
+    French,
+    #[serde(rename = "en")]
+    English,
 }
 
 fn default_min_confidence() -> f64 {
@@ -111,11 +124,10 @@ fn own_confidence<'de, D: serde::Deserializer<'de>>(
 pub struct Command {
     /// The phrases it answers to, whole: "kit claude", "kit wikipedia". You choose
     /// the words, but a phrase you also say in conversation fires there too:
-    /// "kit claude" is safer than "claude". Any word will do: voicy reads those it
-    /// doesn't know as French or English would. One it hears badly may be written
-    /// as it sounds, in the phonetic alphabet, between slashes: "kit /ʒitʃat/".
-    /// `voicy command add` does it for you, from your voice. A phrase in two
-    /// commands is an error.
+    /// "kit claude" is safer than "claude". Any word will do. One that voicy doesn't
+    /// know (in French, it guesses) or hears badly may be written as it sounds, in the
+    /// phonetic alphabet, between slashes: "kit /ʒitʃat/". `voicy command add` does it
+    /// for you, from your voice. A phrase in two commands is an error.
     #[schemars(length(min = 1))]
     pub trigger: Vec<String>,
     /// What it does, in order. Each action waits for the one before: a switch
@@ -437,6 +449,7 @@ mod tests {
     fn the_default_config_holds_the_defaults() {
         let shown = Config::parse(DEFAULT).unwrap();
         let defaults = settings("").unwrap();
+        assert_eq!(shown.language, defaults.language);
         assert!((shown.min_confidence - defaults.min_confidence).abs() < f64::EPSILON);
         assert_eq!(shown.notifications, defaults.notifications);
         assert_eq!(shown.record_dir, defaults.record_dir);

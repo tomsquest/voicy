@@ -1,19 +1,19 @@
 //! Kaldi's MFCC: the shape of a sound's spectrum, every 10 ms.
 
 use std::f32::consts::PI;
+use std::path::Path;
 
 use super::acoustic::{FEATURES, Features};
+use super::kaldi::Read;
 use crate::math::dot;
 use crate::math::fourier::{Band, Fourier};
+use crate::sys::files;
 
 const RATE: f32 = 16_000.0;
 /// 25 ms, every 10 ms.
 const FRAME: usize = 400;
 pub const SHIFT: usize = 160;
 const SIZE: usize = FRAME.next_power_of_two();
-/// As in the model's `mfcc.conf`.
-const LOWEST_HZ: f32 = 40.0;
-const HIGHEST_HZ: f32 = 7800.0;
 
 pub struct Mfcc {
     window: Vec<f32>,
@@ -24,13 +24,30 @@ pub struct Mfcc {
 
 #[expect(clippy::cast_precision_loss, reason = "small integers")]
 impl Mfcc {
-    pub fn new() -> Self {
+    pub fn read(config: &Path) -> Read<Self> {
+        let text = files::read(config)?;
+        let hz = |option: &str| {
+            (text.lines())
+                .find_map(|line| line.trim().strip_prefix(option)?.parse::<f32>().ok())
+                .ok_or_else(|| files::at(config)(format!("no {option}")))
+        };
+        let (lowest, highest) = (hz("--low-freq=")?, hz("--high-freq=")?);
+        // Kaldi counts it down from half the rate.
+        let highest = if highest > 0.0 {
+            highest
+        } else {
+            RATE / 2.0 + highest
+        };
+        Ok(Self::new(lowest, highest))
+    }
+
+    fn new(lowest_hz: f32, highest_hz: f32) -> Self {
         let turn = |i: usize| 2.0 * PI * i as f32 / (FRAME - 1) as f32;
         let window = (0..FRAME)
             .map(|i| (0.5 - 0.5 * turn(i).cos()).powf(0.85))
             .collect();
         let mel = |hz: f32| 1127.0 * (1.0 + hz / 700.0).ln();
-        let (low, high) = (mel(LOWEST_HZ), mel(HIGHEST_HZ));
+        let (low, high) = (mel(lowest_hz), mel(highest_hz));
         let step = (high - low) / (FEATURES + 1) as f32;
         let bands = (0..FEATURES)
             .map(|band| {

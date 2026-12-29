@@ -7,17 +7,17 @@ locally, on the CPU.
 
 | | What was said? | Who said it? |
 |---|---|---|
-| Model | the acoustic network of Vosk's small French model (41 MB, Apache 2.0) | [ReDimNet2](https://github.com/PalabraAI/redimnet2) B0 (6 MB, MIT) |
+| Model | the acoustic network of Vosk's small French model (41 MB, Apache 2.0), or of [its English one](#english) | [ReDimNet2](https://github.com/PalabraAI/redimnet2) B0 (6 MB, MIT) |
 | Run by | voicy, in Rust: `src/speech/` | voicy, in Rust: `src/voice/` |
 | Takes | 1 to 12 ms | 8 ms |
 
 A command is obeyed when all of this holds:
 
-1. **It sounds like the phrase**: nearly as well as the likeliest chain of French sounds does.
+1. **It sounds like the phrase**: nearly as well as the likeliest chain of the language's sounds does.
    That is the confidence, and `min_confidence` its limit. It is 0.6 when the phrase falls
    short by 2 nats per sound, or its first word, if it has several, by 8.
 2. **It isn't another command**: the second best is at least 2 nats behind.
-3. **It isn't a neighbouring word**: no French word one sound away fits better, by 2 nats.
+3. **It isn't a neighbouring word**: no other word one sound away fits better, by 2 nats.
    Before the user stops speaking, one that only differs at its end must fit less well, by
    1 nat: "kit clo" may still become "kit close".
 4. **It is the user's voice**, once learnt: a similarity of 0.43 at least, with the voice
@@ -181,6 +181,25 @@ Tried, and dropped:
 - **BranchShine-CR** (102 MB) and **ZIPA** (71 MB), two recent French models: alone, they
   miss more. As a second opinion, they refuse too many commands in noise.
 
+## English
+
+vosk-model-small-en-us-0.15 (41 MB, Apache 2.0), with the limits of French. 109 speakers of the
+[VCTK corpus](https://datashare.ed.ac.uk/handle/10283/3443), each with sentences they read as commands.
+Any voice obeyed; the confidence and the fans as above.
+
+| | libvosk | voicy |
+|---|---|---|
+| Sentences of 2 or 3 words failed, of 1430 | **21** | 47 |
+| The same, fans 14 dB below | **74** | 110 |
+| The same, fans 9 dB below | **138** | 212 |
+| Last two words of a sentence failed, of 1395 | 326 | **193** |
+| Other sentences obeyed, of 4360: as recorded, 14 dB, 9 dB | 1, 8, 38 | **0, 0, 2** |
+
+- **Phrases of small words fail most**: "or is he", 15 of 129.
+- **Hardly measured: a laptop's microphone.** Played by its speaker, in the quiet: 11 of 12 commands
+  obeyed, 0 of 8 other sentences.
+- **Not measured**: a prefix, names of apps, the user's own voice.
+
 ## Whose voice
 
 voicy used to compare voices with Vosk's x-vector. It now runs
@@ -208,8 +227,8 @@ short speeches of the radio, as this microphone would hear them.
 
 ## When to look again
 
-- A new French Vosk model, small or with a dynamic graph (`Gr.fst`,
-  `HCLr.fst`): bench it against small-fr-0.22 first. voicy reads the network itself: one built
+- A new French or English Vosk model, small or with a dynamic graph (`Gr.fst`,
+  `HCLr.fst`): bench it against ours first. voicy reads the network itself: one built
   otherwise takes code.
 - A general model that takes a forced language and is measured on short
   clips, or that supports phrase lists natively.

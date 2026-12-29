@@ -10,12 +10,12 @@ use std::time::{Duration, Instant};
 use zbus::Connection;
 
 use super::service::{self, Installed};
-use crate::config::{self, Config};
+use crate::config::{self, Config, Language};
 use crate::daemon::instance::{self, State};
 use crate::desktop::checks;
 use crate::download::{self, Cached};
 use crate::sound::microphone::{self, Microphone};
-use crate::speech::{self, Model, Recognizer};
+use crate::speech::{Model, Recognizer};
 use crate::sys::check::{self, Finding, Level};
 use crate::sys::{files, plural};
 
@@ -25,10 +25,17 @@ pub fn run(path: &Path) -> Result<(), String> {
     let mut report = Report::new();
     println!("Desktop");
     let bus = desktop(&mut report);
-    println!("Model");
-    let model = model(&mut report);
     println!("Config");
-    config(&mut report, path, model.as_ref(), bus.as_ref());
+    if let Some(config) = config(&mut report, path) {
+        if let Some(bus) = &bus {
+            report.all(checks::notifications(&config, bus));
+        }
+        report.all(checks::actions(&config));
+        println!("Model");
+        if let Some(model) = model(&mut report, config.language) {
+            phrases(&mut report, &config, &model);
+        }
+    }
     println!("Microphone");
     microphone(&mut report);
     println!("Service");
@@ -124,11 +131,11 @@ fn desktop(report: &mut Report) -> Option<Connection> {
     Some(bus)
 }
 
-fn model(report: &mut Report) -> Option<Arc<Model>> {
-    let name = speech::FRENCH.name;
-    let cached = speech::FRENCH.cached();
+fn model(report: &mut Report, language: Language) -> Option<Arc<Model>> {
+    let download = Model::download(language);
+    let (name, cached) = (download.name, download.cached());
     match &cached {
-        Cached::Ready => return loaded(report),
+        Cached::Ready => return loaded(report, language),
         Cached::Zipped(Ok(())) => report.warn(
             &format!("{name}: downloaded, not unzipped yet"),
             "voicy unzips it on its next run",
@@ -143,12 +150,15 @@ fn model(report: &mut Report) -> Option<Arc<Model>> {
     None
 }
 
-fn loaded(report: &mut Report) -> Option<Arc<Model>> {
+fn loaded(report: &mut Report, language: Language) -> Option<Arc<Model>> {
     let started = Instant::now();
-    match Model::load() {
+    match Model::load(language) {
         Ok(model) => {
             let ms = started.elapsed().as_millis();
-            report.ok(&format!("{}, loaded in {ms} ms", speech::FRENCH.name));
+            report.ok(&format!(
+                "{}, loaded in {ms} ms",
+                Model::download(language).name
+            ));
             Some(model)
         }
         Err(message) => {
@@ -165,7 +175,7 @@ fn loaded(report: &mut Report) -> Option<Arc<Model>> {
     }
 }
 
-fn config(report: &mut Report, path: &Path, model: Option<&Arc<Model>>, bus: Option<&Connection>) {
+fn config(report: &mut Report, path: &Path) -> Option<Config> {
     let (shown, text) = if path.exists() {
         let text = std::fs::read_to_string(path).map_err(|e| e.to_string());
         (tilde(path), text)
@@ -180,20 +190,14 @@ fn config(report: &mut Report, path: &Path, model: Option<&Arc<Model>>, bus: Opt
         Ok(config) => config,
         Err(message) => {
             report.problem(&format!("{shown}: {message}"), "fix it: voicy config edit");
-            return;
+            return None;
         }
     };
     report.ok(&format!(
         "{shown}: {}",
         plural(config.commands.len(), "command")
     ));
-    if let Some(model) = model {
-        phrases(report, &config, model);
-    }
-    if let Some(bus) = bus {
-        report.all(checks::notifications(&config, bus));
-    }
-    report.all(checks::actions(&config));
+    Some(config)
 }
 
 fn tilde(path: &Path) -> String {
@@ -204,14 +208,13 @@ fn tilde(path: &Path) -> String {
 }
 
 fn phrases(report: &mut Report, config: &Config, model: &Arc<Model>) {
-    let fix = "voicy command add finds how a word sounds";
     match Recognizer::new(model, &config.phrases()) {
         Ok((_, problems)) => {
             for message in &problems {
-                report.warn(message, fix);
+                report.warn(message, "");
             }
         }
-        Err(message) => report.problem(&message, fix),
+        Err(message) => report.problem(&message, ""),
     }
 }
 

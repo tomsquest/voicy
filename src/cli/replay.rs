@@ -79,7 +79,7 @@ impl std::fmt::Display for Mistakes {
 pub fn run(config: &Path, dir: &Path) -> Result<(), String> {
     let config = Config::load(config)?;
     let recordings = load(dir, &config)?;
-    let (mut ears, problems) = Ears::new(&Model::load()?, &config)?;
+    let (mut ears, problems) = Ears::new(&Model::load(config.language)?, &config)?;
     problems.iter().for_each(warn);
     ears.obey_only(Voices::load()?);
     let mistakes = replay(ears, &recordings, |recording, mistakes, heard, noises| {

@@ -1,4 +1,4 @@
-//! Vosk's small French network: from the features of a sound to how likely each part of
+//! The network of Vosk's small models: from the features of a sound to how likely each part of
 //! each phone is, every 30 ms.
 
 use std::collections::VecDeque;
@@ -8,7 +8,6 @@ use super::layer::{Affine, BatchNorm, Relu, linear};
 use super::matrix::Matrix;
 use crate::math::add;
 
-/// Also the size of an i-vector.
 pub const FEATURES: usize = 40;
 pub type Features = [f32; FEATURES];
 
@@ -88,7 +87,7 @@ impl Acoustic {
         &self,
         memory: &mut Memory,
         features: &Features,
-        voice: &Features,
+        voice: &[f32],
     ) -> Option<Vec<f32>> {
         if memory.frames == 0 {
             // As if the first frame had lasted.
@@ -99,7 +98,7 @@ impl Acoustic {
         self.next(memory, features, voice)
     }
 
-    fn next(&self, memory: &mut Memory, features: &Features, voice: &Features) -> Option<Vec<f32>> {
+    fn next(&self, memory: &mut Memory, features: &Features, voice: &[f32]) -> Option<Vec<f32>> {
         memory.frames += 1;
         memory.features.push_back(*features);
         if memory.features.len() < 5 {

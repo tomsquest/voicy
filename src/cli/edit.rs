@@ -92,7 +92,8 @@ impl Check {
             }
         };
         // The model failing to load (offline, say) isn't the config's fault.
-        let loaded = Model::load().and_then(|model| Recognizer::new(&model, &config.phrases()));
+        let loaded = Model::load(config.language)
+            .and_then(|model| Recognizer::new(&model, &config.phrases()));
         let problems = match loaded {
             Ok((_, problems)) => problems,
             Err(message) => vec![format!("phrases not checked: {message}")],

@@ -15,7 +15,7 @@ section = "utils"
 extended-description = """\
 Listens to the microphone all the time, and does what each command asks for: \
 switch to an app, open a web page, run a shell command, press keys. \
-For KDE Plasma 6. It downloads its French speech model on its first run."""
+For KDE Plasma 6. It downloads its speech model, French or English, on its first run."""
 depends = "$auto, pipewire-bin, curl, unzip, xdg-utils, kde-cli-tools, plasma-workspace (>= 4:6)"
 maintainer-scripts = "packaging/scripts"
 assets = [

@@ -30,6 +30,7 @@ pub struct Extractor {
     /// The mean of any speech's features.
     usual: Features,
     sounds: Vec<Sound>,
+    ivector_size: usize,
     /// The first value of an average voice's i-vector.
     average: f32,
 }
@@ -55,11 +56,11 @@ const fn row(i: usize) -> usize {
 /// The equations whose solution is the i-vector, given the speeches so far.
 #[derive(Clone)]
 pub struct Adaptation {
-    linear: [f32; N],
+    linear: Vec<f32>,
     quadratic: Triangle,
     count: f32,
     /// The i-vector itself.
-    pub voice: Features,
+    pub voice: Vec<f32>,
 }
 
 impl Extractor {
@@ -81,18 +82,19 @@ impl Extractor {
             .map(|_| extractor.table())
             .collect::<Read<_>>()?;
         extractor.seek("<SigmaInv>")?;
+        let ivector_size = changes.first().ok_or("the model has no i-vector")?.cols;
         let sounds = changes
             .iter()
             .zip(means.values.chunks(N).zip(precisions.values.chunks(N)))
             .zip(constants.values)
             .map(|((change, (means, precisions)), constant)| {
                 let precision = unpacked(&extractor.table()?.values);
-                let linear = product(&precision, &change.values);
+                let linear = product(&precision, &change.values, ivector_size);
                 Ok(Sound {
                     constant,
                     means: means.to_vec(),
                     precisions: precisions.to_vec(),
-                    quadratic: lower_half(&product(&transposed(&change.values), &linear)),
+                    quadratic: lower_half_of_product(&change.values, &linear, ivector_size),
                     linear,
                 })
             })
@@ -103,16 +105,17 @@ impl Extractor {
             projection: projection.values,
             usual: std::array::from_fn(|i| stats[i] / stats[N]),
             sounds,
+            ivector_size,
             average: extractor.double()?,
         })
     }
 
     pub fn start(&self) -> Adaptation {
         let mut start = Adaptation {
-            linear: [0.0; N],
-            quadratic: vec![0.0; row(N)],
+            linear: vec![0.0; self.ivector_size],
+            quadratic: vec![0.0; row(self.ivector_size)],
             count: 0.0,
-            voice: [0.0; N],
+            voice: vec![],
         };
         start.add_average(1.0, self.average);
         start.voice = self.solved(&start);
@@ -140,7 +143,7 @@ impl Extractor {
             let raw = self.projected(speech, i, &[0.0; N]);
             for (share, sound) in self.nearest(&sound) {
                 let share = share * FRAME_WEIGHT;
-                for (x, row) in raw.iter().zip(sound.linear.chunks(N)) {
+                for (x, row) in raw.iter().zip(sound.linear.chunks(self.ivector_size)) {
                     add(&mut to.linear, x * share, row);
                 }
                 add(&mut to.quadratic, share, &sound.quadratic);
@@ -193,10 +196,10 @@ impl Extractor {
             .collect()
     }
 
-    fn solved(&self, adaptation: &Adaptation) -> Features {
+    fn solved(&self, adaptation: &Adaptation) -> Vec<f32> {
         // Cholesky's decomposition, then a triangle at a time.
         let mut l = adaptation.quadratic.clone();
-        for i in 0..N {
+        for i in 0..self.ivector_size {
             for j in 0..=i {
                 let sum = l[row(i) + j] - dot(&l[row(i)..][..j], &l[row(j)..][..j]);
                 l[row(i) + j] = if i == j {
@@ -206,12 +209,14 @@ impl Extractor {
                 };
             }
         }
-        let mut x = adaptation.linear;
-        for i in 0..N {
+        let mut x = adaptation.linear.clone();
+        for i in 0..self.ivector_size {
             x[i] = (x[i] - dot(&l[row(i)..][..i], &x[..i])) / l[row(i) + i];
         }
-        for i in (0..N).rev() {
-            let sum: f32 = (i + 1..N).map(|k| l[row(k) + i] * x[k]).sum();
+        for i in (0..self.ivector_size).rev() {
+            let sum: f32 = (i + 1..self.ivector_size)
+                .map(|k| l[row(k) + i] * x[k])
+                .sum();
             x[i] = (x[i] - sum) / l[row(i) + i];
         }
         x[0] -= self.average;
@@ -222,29 +227,31 @@ impl Extractor {
 impl Adaptation {
     fn add_average(&mut self, count: f32, average: f32) {
         self.linear[0] += count * average;
-        for i in 0..N {
+        for i in 0..self.linear.len() {
             self.quadratic[row(i) + i] += count;
         }
     }
 }
 
-fn product(a: &[f32], b: &[f32]) -> Vec<f32> {
-    let mut product = vec![0.0; N * N];
-    for (row, a) in product.chunks_mut(N).zip(a.chunks(N)) {
-        for (&a, b) in a.iter().zip(b.chunks(N)) {
+fn product(a: &[f32], b: &[f32], b_cols: usize) -> Vec<f32> {
+    let mut product = vec![0.0; N * b_cols];
+    for (row, a) in product.chunks_mut(b_cols).zip(a.chunks(N)) {
+        for (&a, b) in a.iter().zip(b.chunks(b_cols)) {
             add(row, a, b);
         }
     }
     product
 }
 
-fn transposed(a: &[f32]) -> Vec<f32> {
-    (0..N * N).map(|i| a[i % N * N + i / N]).collect()
-}
-
-fn lower_half(a: &[f32]) -> Triangle {
-    let rows: Vec<_> = (0..N).map(|i| &a[i * N..][..=i]).collect();
-    rows.concat()
+/// Of `a`, transposed, times `b`.
+fn lower_half_of_product(a: &[f32], b: &[f32], cols: usize) -> Triangle {
+    let mut half = vec![0.0; row(cols)];
+    for (a, b) in a.chunks(cols).zip(b.chunks(cols)) {
+        for (i, &x) in a.iter().enumerate() {
+            add(&mut half[row(i)..row(i + 1)], x, b);
+        }
+    }
+    half
 }
 
 fn unpacked(triangle: &Triangle) -> Vec<f32> {

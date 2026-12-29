@@ -9,8 +9,8 @@ runs:
     - uses: taiki-e/install-action@v2
       with:
         tool: just
-    # Keyed by the networks voicy downloads, in src/speech and src/voice.
     - uses: actions/cache@v6
       with:
         path: ~/.cache/voicy
-        key: voicy-small-fr-0.22-redimnet2-b0
+        key: voicy-${{ hashFiles('src/speech/language.rs', 'src/voice/network.rs') }}
+        restore-keys: voicy-

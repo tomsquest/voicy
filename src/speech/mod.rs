@@ -1,9 +1,10 @@
-//! Hears the config's phrases by their sounds: Vosk's French network scores each part
-//! of each phone, and voicy looks for the phrases among them, without a list of words.
+//! Hears the config's phrases by their sounds: Vosk's network scores each part of each
+//! phone, and voicy looks for the phrases among them, without a list of words.
 
 mod acoustic;
 mod ivector;
 mod kaldi;
+mod language;
 mod layer;
 mod lexicon;
 mod matrix;
@@ -17,19 +18,14 @@ use std::sync::Arc;
 
 use acoustic::{AHEAD, Acoustic, Features, Memory, STEP};
 use ivector::{Adaptation, Extractor};
+use language::{Traits, traits};
 use lexicon::{Lexicon, Parts, Sound};
 use mfcc::{Mfcc, SHIFT};
 use spotter::{Progress, Spotter};
 
+use crate::config::Language;
 use crate::download::Download;
 use crate::sys::files;
-
-pub const FRENCH: Download = Download {
-    name: "vosk-model-small-fr-0.22",
-    extension: "zip",
-    site: "https://alphacephei.com/vosk/models",
-    sha256: "cabf6180e177eb9b3a9a9d43a437bd5e549f3a7d09525e5d69a3fed787be12ad",
-};
 
 const MIN_PHRASE_CONFIDENCE: f32 = 0.3;
 // The margins are of likelihood, in nats.
@@ -42,7 +38,7 @@ const LONGER_COMMAND_MARGIN: f32 = 5.0;
 /// Over another word whose last sound may be being said: "clo" starts "claude", and
 /// "close". From 1.5 on, it costs more commands and stops nothing else.
 const LAST_SOUND_MARGIN: f32 = 1.0;
-/// For a French word one sound away to have been said instead: "kit close", not "kit
+/// For another word one sound away to have been said instead: "kit close", not "kit
 /// claude". At 4, 3 of 16 "kit close" pass.
 const OTHER_WORD_MARGIN: f32 = 2.0;
 
@@ -64,7 +60,7 @@ pub struct Decision {
     pub command: Option<usize>,
     /// The command best heard so far, whatever was said next.
     pub starts_with: Option<usize>,
-    /// The command's phrase; else the sounds, in French letters; else nothing.
+    /// The command's phrase; else the sounds, as the user may read them; else nothing.
     pub heard: String,
     /// Every `min_confidence` relies on its scale: 1 is a perfect match, 0.6 the worst
     /// that is usual.
@@ -75,6 +71,7 @@ pub struct Decision {
 }
 
 pub struct Model {
+    language: &'static Traits,
     dir: PathBuf,
     mfcc: Mfcc,
     acoustic: Acoustic,
@@ -83,11 +80,16 @@ pub struct Model {
 }
 
 impl Model {
-    pub fn load() -> Result<Arc<Self>, String> {
-        let dir = FRENCH.fetched()?;
+    pub fn download(language: Language) -> &'static Download {
+        &traits(language).model
+    }
+
+    pub fn load(language: Language) -> Result<Arc<Self>, String> {
+        let language = traits(language);
+        let dir = language.model.fetched()?;
         let network = || {
             let model = files::read_bytes(&dir.join("am/final.mdl"))?;
-            Ok::<_, String>((Acoustic::read(&model)?, lexicon::parts(&model)?))
+            Ok::<_, String>((Acoustic::read(&model)?, lexicon::parts(&model, language)?))
         };
         let (network, extractor) = std::thread::scope(|scope| {
             let extractor = scope.spawn(|| Extractor::read(&dir.join("ivector")));
@@ -95,12 +97,20 @@ impl Model {
         });
         let (acoustic, parts) = network?;
         Ok(Arc::new(Self {
-            mfcc: Mfcc::new(),
+            language,
+            mfcc: Mfcc::read(&dir.join("conf/mfcc.conf"))?,
             acoustic,
             parts,
             extractor: extractor.map_err(|_| "loading the model crashed")??,
             dir,
         }))
+    }
+
+    pub fn unread<'p>(&self, phrase: &'p str) -> Result<Vec<&'p str>, String> {
+        let words: Vec<&str> = phrase.split(' ').collect();
+        let lexicon = self.lexicon(&words)?;
+        let unread = |word: &&str| lexicon.ways(word).is_empty();
+        Ok(words.into_iter().filter(unread).collect())
     }
 
     fn sounds_of(&self, words: &str) -> Result<Vec<Sound>, String> {
@@ -109,16 +119,12 @@ impl Model {
             return Ok(vec![]);
         }
         let lexicon = self.lexicon(&words)?;
-        let way = |word: &&str| {
-            spelling::ways(word, lexicon.words.get(*word))
-                .into_iter()
-                .next()
-        };
+        let way = |word: &&str| lexicon.ways(word).into_iter().next();
         Ok(words.iter().filter_map(way).flatten().collect())
     }
 
     fn lexicon(&self, words: &[&str]) -> Result<Lexicon, String> {
-        Lexicon::read(&self.dir, &self.parts, words)
+        Lexicon::read(&self.dir, self.language, &self.parts, words)
     }
 
     fn features(&self, samples: &[i16]) -> Vec<Features> {
@@ -152,18 +158,17 @@ impl Recognizer {
             .flat_map(|(phrase, _)| phrase.split(' '))
             .collect();
         let lexicon = model.lexicon(&words)?;
-        let ways = |word: &str| spelling::ways(word, lexicon.words.get(word));
         let mut problems = vec![];
         let mut sounds: Vec<spotter::Words> = vec![];
         let (mut others, mut endings) = (vec![], vec![]);
         let mut kept: Vec<(String, usize)> = vec![];
         for (phrase, command) in phrases.iter().cloned() {
-            let words: spotter::Words = phrase.split(' ').map(ways).collect();
+            let words: spotter::Words = phrase.split(' ').map(|word| lexicon.ways(word)).collect();
             let unread = phrase.split(' ').zip(&words).find(|word| word.1.is_empty());
             if let Some((word, _)) = unread {
                 problems.push(format!(
-                    "\"{phrase}\" can't be heard: voicy can't read \"{word}\". Write it as it \
-                     sounds, in IPA: /ʒitʃat/"
+                    "\"{phrase}\" can't be heard: voicy can't read \"{word}\". Have `voicy command \
+                     add` hear it, or write it as it sounds, in IPA: /ʒitʃat/"
                 ));
                 continue;
             }
@@ -191,7 +196,7 @@ impl Recognizer {
             sounds.push(words);
             kept.push((phrase, command));
         }
-        if kept.is_empty() {
+        if kept.is_empty() && !phrases.is_empty() {
             return Err(format!("no phrase can be heard: {}", problems.join("; ")));
         }
         // One of the phrases is as likely as itself: the margin tells it from the others.
@@ -243,7 +248,7 @@ impl Recognizer {
             return decision;
         }
         let mut surest = decision;
-        let mut hear_again = |features: &[Features], voice: &Features| {
+        let mut hear_again = |features: &[Features], voice: &[f32]| {
             let mut hearing = Hearing::new(&self.spotter);
             for features in features {
                 hearing.hear(features, &self.model.acoustic, &self.spotter, voice);
@@ -283,7 +288,7 @@ impl Recognizer {
     }
 
     /// As if the `last` frame lasted: what the network still waits for.
-    fn ended(&self, mut hearing: Hearing, last: Option<&Features>, voice: &Features) -> Progress {
+    fn ended(&self, mut hearing: Hearing, last: Option<&Features>, voice: &[f32]) -> Progress {
         for last in last.into_iter().cycle().take(AHEAD) {
             hearing.hear(last, &self.model.acoustic, &self.spotter, voice);
         }
@@ -297,7 +302,8 @@ impl Recognizer {
         let starts_with = passed.filter(|found| like_a_phrase(found)).map(command_of);
         let Some(found) = self.spotter.found(progress).filter(like_a_phrase) else {
             let words = Spotter::sounds(progress);
-            let words: Vec<String> = words.iter().map(|word| spelling::letters(word)).collect();
+            let language = self.model.language;
+            let words: Vec<String> = words.iter().map(|word| language.written(word)).collect();
             return Decision {
                 starts_with,
                 heard: words.join(" "),
@@ -362,7 +368,7 @@ impl Recognizer {
             let heard = self.sounds_in(take);
             let sounds = spelling::between(&before, &heard, &after);
             if !sounds.is_empty() {
-                spelled.push(format!("/{}/", spelling::ipa(sounds)));
+                spelled.push(format!("/{}/", self.model.language.ipa(sounds)));
             }
         }
         Ok(spelled)
@@ -434,13 +440,7 @@ impl Hearing {
         }
     }
 
-    fn hear(
-        &mut self,
-        features: &Features,
-        acoustic: &Acoustic,
-        spotter: &Spotter,
-        voice: &Features,
-    ) {
+    fn hear(&mut self, features: &Features, acoustic: &Acoustic, spotter: &Spotter, voice: &[f32]) {
         if let Some(scores) = acoustic.hear(&mut self.memory, features, voice) {
             spotter.hear(&mut self.progress, &scores);
         }
@@ -453,10 +453,14 @@ mod tests {
     use crate::fixtures;
 
     fn recognizer(phrases: &[&str]) -> (Recognizer, Vec<String>) {
+        recognizer_in(Language::French, phrases)
+    }
+
+    fn recognizer_in(language: Language, phrases: &[&str]) -> (Recognizer, Vec<String>) {
         let phrases: Vec<_> = (phrases.iter().zip(0..))
             .map(|(phrase, command)| ((*phrase).to_owned(), command))
             .collect();
-        Recognizer::new(&Model::load().unwrap(), &phrases).unwrap()
+        Recognizer::new(&Model::load(language).unwrap(), &phrases).unwrap()
     }
 
     fn go_terminal() -> Vec<i16> {
@@ -482,11 +486,11 @@ mod tests {
 
     #[test]
     fn a_word_one_sound_away_is_another() {
-        let model = Model::load().unwrap();
+        let model = Model::load(Language::French).unwrap();
         let lexicon = model.lexicon(&["claude", "code"]).unwrap();
         let near = |word: &str| -> Vec<String> {
-            let near = lexicon.neighbours(&spelling::ways(word, lexicon.words.get(word)));
-            near.iter().map(|way| spelling::ipa(way)).collect()
+            let near = lexicon.neighbours(&lexicon.ways(word));
+            near.iter().map(|way| model.language.ipa(way)).collect()
         };
         let (claude, code) = (near("claude"), near("code"));
         assert!(claude.contains(&"kloz".to_owned()), "{claude:?}");
@@ -538,6 +542,46 @@ mod tests {
         assert!(problems[0].contains("\"go terminal\""), "{problems:?}");
     }
 
+    fn calls_to_stella() -> [Vec<i16>; 3] {
+        ["american", "english", "scottish"]
+            .map(|accent| fixtures::samples(&format!("english/please-call-stella_{accent}")))
+    }
+
+    #[test]
+    fn english_is_heard_with_its_own_sounds() {
+        let phrases = ["please call peter", "please call stella"];
+        let (mut recognizer, _) = recognizer_in(Language::English, &phrases);
+        for samples in calls_to_stella() {
+            let decision = recognizer.decide(&samples);
+            assert_eq!(decision.command, Some(1));
+            assert!(decision.confidence > Some(0.8), "{:?}", decision.confidence);
+            recognizer.end(0..samples.len());
+        }
+        let decision = recognizer.decide(&fixtures::samples("english/ask-her"));
+        assert_eq!(decision.command, None);
+        assert!(decision.heard.contains("θɪŋz"), "{}", decision.heard);
+    }
+
+    #[test]
+    fn an_english_word_the_model_lacks_is_learnt_by_ear() {
+        let (mut recognizer, problems) = recognizer_in(
+            Language::English,
+            &["please call peter", "please call stellaa"],
+        );
+        assert!(problems[0].contains("stellaa"), "{problems:?}");
+        assert_eq!(recognizer.phrases().len(), 1);
+        let [learnt, others @ ..] = calls_to_stella();
+        let spelled = recognizer.spelled(("please call", ""), &[learnt]).unwrap();
+        let phrase = format!("please call {}", spelled[0]);
+        let (mut recognizer, _) = recognizer_in(Language::English, &["please call peter", &phrase]);
+        for samples in others {
+            let decision = recognizer.decide(&samples);
+            assert_eq!(decision.command, Some(1), "{phrase}");
+            assert!(decision.confidence > Some(0.6), "{:?}", decision.confidence);
+            recognizer.end(0..samples.len());
+        }
+    }
+
     #[test]
     fn what_was_heard_doesnt_depend_on_how_it_came() {
         let samples = go_terminal();
@@ -555,7 +599,7 @@ mod tests {
     fn a_command_tunes_it_to_its_voice() {
         let samples = go_terminal();
         let (mut recognizer, _) = recognizer(&["go terminal"]);
-        let before = recognizer.adaptation.voice;
+        let before = recognizer.adaptation.voice.clone();
         recognizer.decide(&samples);
         recognizer.end(0..0);
         assert_eq!(recognizer.adaptation.voice, before);

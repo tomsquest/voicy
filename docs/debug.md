@@ -22,7 +22,7 @@ no match    heard i fo keu ji al | speech=1056ms level=-24dB
 | `unsure`: `another command or word fits as well` | sounds as much like another command, or a word that is none: "kit close", for "kit claude" | say it more clearly; or change its phrase |
 | `other voice` | said one, in a voice too far from yours | `voicy learn`, on this microphone |
 | `dropped` | starts with one, but goes on for too long | say it within 3 s |
-| `no match` | says no command | see how it sounded, in French letters: `klo`, for "claude" cut short. If voicy often hears your phrase that way, `voicy command add` finds how to write it |
+| `no match` | says no command | see how it sounded: `klo`, for "claude" cut short. In English, in the phonetic alphabet. If voicy often hears your phrase that way, `voicy command add` finds how to write it |
 | `too long` | was a conversation | |
 
 - `confidence`: how much it sounded like the command, from 0 to 1.
