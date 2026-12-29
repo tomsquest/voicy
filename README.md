@@ -125,8 +125,8 @@ Not a Bluetooth headset's: music would sound like a phone call.
 
 Your editor completes and explains every option, thanks to the `schema.json` next to it.
 
-In French, Voicy guesses how a new word sounds. In English, it tells you. `voicy command add`
-listens to you say it, and writes it as it sounds: `"kit /ʒitʃat/"`.
+In French, Voicy guesses how a new word sounds. In English, it doesn't: it warns you. Either way,
+`voicy command add` listens to you say the word, and writes it as it sounds: `"kit /ʒitʃat/"`.
 
 ## Pick your prefix
 

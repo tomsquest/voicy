@@ -94,14 +94,7 @@ impl Extractor {
                     constant,
                     means: means.to_vec(),
                     precisions: precisions.to_vec(),
-                    quadratic: lower_half(
-                        &product(
-                            &transposed(&change.values, ivector_size),
-                            &linear,
-                            ivector_size,
-                        ),
-                        ivector_size,
-                    ),
+                    quadratic: lower_half_of_product(&change.values, &linear, ivector_size),
                     linear,
                 })
             })
@@ -241,7 +234,7 @@ impl Adaptation {
 }
 
 fn product(a: &[f32], b: &[f32], b_cols: usize) -> Vec<f32> {
-    let mut product = vec![0.0; a.len() / N * b_cols];
+    let mut product = vec![0.0; N * b_cols];
     for (row, a) in product.chunks_mut(b_cols).zip(a.chunks(N)) {
         for (&a, b) in a.iter().zip(b.chunks(b_cols)) {
             add(row, a, b);
@@ -250,13 +243,15 @@ fn product(a: &[f32], b: &[f32], b_cols: usize) -> Vec<f32> {
     product
 }
 
-fn transposed(a: &[f32], cols: usize) -> Vec<f32> {
-    (0..N * cols).map(|i| a[i % N * cols + i / N]).collect()
-}
-
-fn lower_half(a: &[f32], size: usize) -> Triangle {
-    let rows: Vec<_> = (0..size).map(|i| &a[i * size..][..=i]).collect();
-    rows.concat()
+/// Of `a`, transposed, times `b`.
+fn lower_half_of_product(a: &[f32], b: &[f32], cols: usize) -> Triangle {
+    let mut half = vec![0.0; row(cols)];
+    for (a, b) in a.chunks(cols).zip(b.chunks(cols)) {
+        for (i, &x) in a.iter().enumerate() {
+            add(&mut half[row(i)..row(i + 1)], x, b);
+        }
+    }
+    half
 }
 
 fn unpacked(triangle: &Triangle) -> Vec<f32> {

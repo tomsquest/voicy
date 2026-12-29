@@ -1,21 +1,28 @@
 use super::lexicon::Sound;
+use super::spelling;
 use crate::config::Language;
 use crate::download::Download;
 
+pub type Ways = Vec<Vec<Sound>>;
+
 pub struct Traits {
-    pub language: Language,
     pub model: Download,
     /// In IPA, in the model's order. Some stand for two it doesn't tell apart.
     sounds: &'static [&'static str],
     synonyms: &'static [(&'static str, &'static str)],
     alike: &'static [&'static [&'static str]],
     often_dropped: Option<&'static str>,
+    spelling: Option<Spelling>,
+}
+
+struct Spelling {
+    ways: fn(&str, Option<&Ways>) -> Ways,
+    letters: fn(&[Sound]) -> String,
 }
 
 const VOSK: &str = "https://alphacephei.com/vosk/models";
 
-static FRENCH: Traits = Traits {
-    language: Language::French,
+pub static FRENCH: Traits = Traits {
     model: Download {
         name: "vosk-model-small-fr-0.22",
         extension: "zip",
@@ -26,21 +33,16 @@ static FRENCH: Traits = Traits {
         "u", "i", "œ̃", "t", "ɔ̃", "x", "z", "f", "p", "ɛ̃", "ø", "ɔ", "j", "a", "k", "l", "d", "b",
         "w", "g", "œ", "ʒ", "ʃ", "ə", "v", "ŋ", "s", "n", "ʁ", "ɑ̃", "ɛ", "y", "ɥ", "e", "m", "o",
     ],
-    synonyms: &[
-        ("ɲ", "ɔ̃"),
-        ("r", "ʁ"),
-        ("ɡ", "g"),
-        ("ʀ", "ʁ"),
-        ("ɑ", "a"),
-        ("h", ""),
-        ("ː", ""),
-    ],
+    synonyms: &[("ɲ", "ɔ̃"), ("r", "ʁ"), ("ʀ", "ʁ"), ("ɑ", "a"), ("h", "")],
     alike: &[&["o", "ɔ"], &["e", "ɛ"], &["ø", "œ", "ə"], &["ɛ̃", "œ̃"]],
     often_dropped: Some("ə"),
+    spelling: Some(Spelling {
+        ways: spelling::ways,
+        letters: spelling::letters,
+    }),
 };
 
 static ENGLISH: Traits = Traits {
-    language: Language::English,
     model: Download {
         name: "vosk-model-small-en-us-0.15",
         extension: "zip",
@@ -62,17 +64,12 @@ static ENGLISH: Traits = Traits {
         ("a", "æ"),
         ("o", "oʊ"),
         ("r", "ɹ"),
-        ("ɡ", "g"),
-        ("t͡ʃ", "tʃ"),
-        ("d͡ʒ", "dʒ"),
         ("ʧ", "tʃ"),
         ("ʤ", "dʒ"),
-        ("ː", ""),
-        ("ˈ", ""),
-        ("ˌ", ""),
     ],
     alike: &[],
     often_dropped: None,
+    spelling: None,
 };
 
 pub fn traits(language: Language) -> &'static Traits {
@@ -95,9 +92,30 @@ impl Traits {
         way.iter().map(|&sound| self.symbol(sound)).collect()
     }
 
+    /// Empty if it can't be read.
+    pub fn ways(&self, word: &str, known: Option<&Ways>) -> Ways {
+        let ipa = (word.strip_prefix('/')).and_then(|word| word.strip_suffix('/'));
+        match (ipa, &self.spelling) {
+            (Some(ipa), _) => self.read_ipa(ipa).into_iter().collect(),
+            (None, Some(spelling)) => (spelling.ways)(word, known),
+            (None, None) => known.cloned().unwrap_or_default(),
+        }
+    }
+
+    pub fn written(&self, way: &[Sound]) -> String {
+        match &self.spelling {
+            Some(spelling) => (spelling.letters)(way),
+            None => self.ipa(way),
+        }
+    }
+
     pub fn read_ipa(&self, ipa: &str) -> Option<Vec<Sound>> {
+        // Lengths, stresses and ties: the models tell none apart.
+        let ipa = ipa
+            .replace(['ː', 'ˈ', 'ˌ', '\u{361}'], "")
+            .replace('ɡ', "g");
         let mut sounds = vec![];
-        let mut rest = ipa;
+        let mut rest = &ipa[..];
         while !rest.is_empty() {
             // The longest: an "ɔ̃" starts with an "ɔ".
             let (symbol, same) = (self.sounds.iter().map(|symbol| (*symbol, *symbol)))
@@ -118,5 +136,39 @@ impl Traits {
             }
             (a, b) => a.or(b) == self.often_dropped,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_language_only_names_its_own_sounds() {
+        for language in [&FRENCH, &ENGLISH] {
+            let same = language.synonyms.iter().map(|(_, same)| same);
+            let named = (same.filter(|same| !same.is_empty()))
+                .chain(language.alike.iter().copied().flatten())
+                .chain(&language.often_dropped);
+            for symbol in named {
+                assert!(language.sounds.contains(symbol), "{symbol}");
+            }
+        }
+    }
+
+    #[test]
+    fn ipa_may_come_from_a_dictionary() {
+        let read = |language: &Traits, ipa| language.read_ipa(ipa).map(|way| language.ipa(&way));
+        assert_eq!(read(&ENGLISH, "ˈt͡ʃætˌbɒt").unwrap(), "tʃætbɑt");
+        assert_eq!(read(&ENGLISH, "fəʊn").unwrap(), "foʊn");
+        assert_eq!(read(&ENGLISH, "fɔ̃"), None);
+        assert_eq!(read(&FRENCH, "ˈt͡ʃaːt").unwrap(), "tʃat");
+    }
+
+    #[test]
+    fn an_unknown_english_word_is_not_guessed() {
+        let guesses = |language: &Traits| language.ways("konsole", None).len();
+        assert_eq!(guesses(&ENGLISH), 0);
+        assert!(guesses(&FRENCH) > 0);
     }
 }

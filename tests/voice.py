@@ -4,9 +4,8 @@
 # dependencies = ["piper-tts==1.9.2", "onnxruntime==1.32.0", "numpy"]
 # ///
 """Says the sounds of the tests, with a synthetic voice, and has voicy learn it:
-nobody's own voice is in this repository, but a
-public corpus's, in recordings/english. Only to run after a change of phrase: the
-others' sounds stay the same.
+no user's voice is in this repository. Those of recordings/english come from a public
+corpus. Only to run after a change of phrase: the others' sounds stay the same.
 
 The voice is Piper's fr_FR-siwis-medium (https://huggingface.co/rhasspy/piper-voices),
 made from the SIWIS French Speech Synthesis Database, by Honnet, Lazaridis, Garner and

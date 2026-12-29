@@ -2,10 +2,11 @@
 //! its lexicon is each path from its start to the end of a word.
 
 use std::collections::HashMap;
+use std::ops::{Index, IndexMut, RangeInclusive};
 use std::path::Path;
 
 use super::kaldi::{Read, Reader};
-use super::language::Traits;
+use super::language::{Traits, Ways};
 use crate::sys::files;
 
 /// Whatever its place in a word: its rank in the model.
@@ -37,7 +38,7 @@ struct Pairs<T> {
 
 pub struct Lexicon {
     language: &'static Traits,
-    pub words: HashMap<String, Vec<Vec<Sound>>>,
+    words: HashMap<String, Ways>,
     /// On end, without the rare ones, and where each word ends.
     usual: (Vec<Sound>, Vec<usize>),
     /// None if the graph lacks the pair.
@@ -80,23 +81,29 @@ impl<T: Clone> Pairs<T> {
         }
     }
 
-    fn phones(&self) -> impl Iterator<Item = Phone> + use<T> {
+    fn phones(&self) -> RangeInclusive<Phone> {
         0..=self.last_phone
     }
 }
 
-impl<T> std::ops::Index<(Phone, Phone)> for Pairs<T> {
-    type Output = T;
-
-    fn index(&self, (last, phone): (Phone, Phone)) -> &T {
-        &self.values[usize::from(last) * (usize::from(self.last_phone) + 1) + usize::from(phone)]
+impl<T> Pairs<T> {
+    fn at(&self, (last, phone): (Phone, Phone)) -> usize {
+        usize::from(last) * (usize::from(self.last_phone) + 1) + usize::from(phone)
     }
 }
 
-impl<T> std::ops::IndexMut<(Phone, Phone)> for Pairs<T> {
-    fn index_mut(&mut self, (last, phone): (Phone, Phone)) -> &mut T {
-        &mut self.values
-            [usize::from(last) * (usize::from(self.last_phone) + 1) + usize::from(phone)]
+impl<T> Index<(Phone, Phone)> for Pairs<T> {
+    type Output = T;
+
+    fn index(&self, pair: (Phone, Phone)) -> &T {
+        &self.values[self.at(pair)]
+    }
+}
+
+impl<T> IndexMut<(Phone, Phone)> for Pairs<T> {
+    fn index_mut(&mut self, pair: (Phone, Phone)) -> &mut T {
+        let at = self.at(pair);
+        &mut self.values[at]
     }
 }
 
@@ -115,7 +122,6 @@ fn one_apart(a: &[Sound], b: &[Sound]) -> Option<(Option<Sound>, Option<Sound>)>
 }
 
 struct Graph {
-    last_phone: Phone,
     arcs: Vec<Step>,
     states: Vec<std::ops::Range<usize>>,
     start: usize,
@@ -139,8 +145,8 @@ pub fn parts(model: &[u8], language: &Traits) -> Read<Parts> {
             Ok((phone?, scores))
         })
         .collect::<Read<Parts>>()?;
-    let sounds = last_phone(&parts).saturating_sub(LAST_NO_SOUND) / 4;
-    if usize::from(sounds) != language.sound_count() {
+    let sounds = sound(last_phone(&parts)).map_or(0, |last| usize::from(last) + 1);
+    if sounds != language.sound_count() {
         return Err("the model has other sounds than its language".into());
     }
     Ok(parts)
@@ -181,7 +187,6 @@ impl Graph {
             });
         }
         Ok(Self {
-            last_phone: last_phone(parts),
             arcs,
             states,
             start: header.start,
@@ -232,8 +237,8 @@ impl Graph {
         }
     }
 
-    fn scores(&self) -> Pairs<Option<Scores>> {
-        let mut scores = Pairs::new(None, self.last_phone);
+    fn scores(&self, last_phone: Phone) -> Pairs<Option<Scores>> {
+        let mut scores = Pairs::new(None, last_phone);
         let mut seen = vec![[0_u64; Phone::MAX as usize / 64 + 1]; self.states.len()];
         let mut paths = vec![(self.start, 0)];
         while let Some((state, last)) = paths.pop() {
@@ -276,10 +281,11 @@ impl Lexicon {
             (asked, grammar.unlikeliness()?)
         };
         let graph = Graph::read(parts, &files::read_bytes(&dir.join("graph/HCLr.fst"))?)?;
-        let mut found = HashMap::<String, Vec<Vec<Sound>>>::new();
+        let mut found = HashMap::<String, Ways>::new();
         let (mut usual, mut ends) = (vec![], vec![]);
         // Added to each count, for no pair to be impossible.
-        let mut pairs = Pairs::new(0.5_f32, graph.last_phone);
+        let last_phone = last_phone(parts);
+        let mut pairs = Pairs::new(0.5_f32, last_phone);
         graph.words(|number, phones| {
             pairs[(0, phones[0])] += 1.0;
             for near in phones.windows(2) {
@@ -305,9 +311,14 @@ impl Lexicon {
             language,
             words: found,
             usual: (usual, ends),
-            scores: graph.scores(),
+            scores: graph.scores(last_phone),
             costs: costs(&pairs),
         })
+    }
+
+    /// Empty if it can't be read.
+    pub fn ways(&self, word: &str) -> Ways {
+        self.language.ways(word, self.words.get(word))
     }
 
     /// One sound away from a word said in one of these `ways`. Not the rare ones, which
@@ -335,7 +346,7 @@ impl Lexicon {
         found
     }
 
-    pub fn phones(&self) -> impl Iterator<Item = Phone> + use<> {
+    pub fn phones(&self) -> RangeInclusive<Phone> {
         self.scores.phones()
     }
 

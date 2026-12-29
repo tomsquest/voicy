@@ -80,7 +80,7 @@ pub struct Model {
 }
 
 impl Model {
-    pub fn of(language: Language) -> &'static Download {
+    pub fn download(language: Language) -> &'static Download {
         &traits(language).model
     }
 
@@ -112,11 +112,7 @@ impl Model {
             return Ok(vec![]);
         }
         let lexicon = self.lexicon(&words)?;
-        let way = |word: &&str| {
-            spelling::ways(word, lexicon.words.get(*word), self.language)
-                .into_iter()
-                .next()
-        };
+        let way = |word: &&str| lexicon.ways(word).into_iter().next();
         Ok(words.iter().filter_map(way).flatten().collect())
     }
 
@@ -155,13 +151,12 @@ impl Recognizer {
             .flat_map(|(phrase, _)| phrase.split(' '))
             .collect();
         let lexicon = model.lexicon(&words)?;
-        let ways = |word: &str| spelling::ways(word, lexicon.words.get(word), model.language);
         let mut problems = vec![];
         let mut sounds: Vec<spotter::Words> = vec![];
         let (mut others, mut endings) = (vec![], vec![]);
         let mut kept: Vec<(String, usize)> = vec![];
         for (phrase, command) in phrases.iter().cloned() {
-            let words: spotter::Words = phrase.split(' ').map(ways).collect();
+            let words: spotter::Words = phrase.split(' ').map(|word| lexicon.ways(word)).collect();
             let unread = phrase.split(' ').zip(&words).find(|word| word.1.is_empty());
             if let Some((word, _)) = unread {
                 problems.push(format!(
@@ -300,8 +295,8 @@ impl Recognizer {
         let starts_with = passed.filter(|found| like_a_phrase(found)).map(command_of);
         let Some(found) = self.spotter.found(progress).filter(like_a_phrase) else {
             let words = Spotter::sounds(progress);
-            let written = |word: &Vec<Sound>| spelling::written(word, self.model.language);
-            let words: Vec<String> = words.iter().map(written).collect();
+            let language = self.model.language;
+            let words: Vec<String> = words.iter().map(|word| language.written(word)).collect();
             return Decision {
                 starts_with,
                 heard: words.join(" "),
@@ -487,11 +482,7 @@ mod tests {
         let model = Model::load(Language::French).unwrap();
         let lexicon = model.lexicon(&["claude", "code"]).unwrap();
         let near = |word: &str| -> Vec<String> {
-            let near = lexicon.neighbours(&spelling::ways(
-                word,
-                lexicon.words.get(word),
-                model.language,
-            ));
+            let near = lexicon.neighbours(&lexicon.ways(word));
             near.iter().map(|way| model.language.ipa(way)).collect()
         };
         let (claude, code) = (near("claude"), near("code"));

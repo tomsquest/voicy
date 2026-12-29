@@ -132,8 +132,8 @@ fn desktop(report: &mut Report) -> Option<Connection> {
 }
 
 fn model(report: &mut Report, language: Language) -> Option<Arc<Model>> {
-    let name = Model::of(language).name;
-    let cached = Model::of(language).cached();
+    let download = Model::download(language);
+    let (name, cached) = (download.name, download.cached());
     match &cached {
         Cached::Ready => return loaded(report, language),
         Cached::Zipped(Ok(())) => report.warn(
@@ -155,7 +155,10 @@ fn loaded(report: &mut Report, language: Language) -> Option<Arc<Model>> {
     match Model::load(language) {
         Ok(model) => {
             let ms = started.elapsed().as_millis();
-            report.ok(&format!("{}, loaded in {ms} ms", Model::of(language).name));
+            report.ok(&format!(
+                "{}, loaded in {ms} ms",
+                Model::download(language).name
+            ));
             Some(model)
         }
         Err(message) => {
