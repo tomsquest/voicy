@@ -2,7 +2,7 @@ use std::time::Duration;
 
 const LOOK_INTERVAL: Duration = Duration::from_millis(32);
 /// Half a word is easier to mistake than a whole one.
-pub const MIN_CONFIDENCE: f64 = 0.9;
+pub const SURE_AT_ONCE: f64 = 0.9;
 
 #[derive(Default)]
 pub struct Eager {

@@ -103,16 +103,6 @@ impl Model {
         }))
     }
 
-    pub fn guessed(&self, phrase: &str) -> Result<Vec<String>, String> {
-        let words: Vec<&str> = phrase.split(' ').collect();
-        let lexicon = self.lexicon(&words)?;
-        let sure = |word: &str| lexicon.words.contains_key(word) || spelling::is_sure(word);
-        Ok((words.into_iter())
-            .filter(|word| !sure(word))
-            .map(str::to_owned)
-            .collect())
-    }
-
     fn sounds_of(&self, words: &str) -> Result<Vec<Sound>, String> {
         let words: Vec<&str> = words.split_whitespace().collect();
         if words.is_empty() {

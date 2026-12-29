@@ -98,7 +98,7 @@ The limits of that version were chosen on these recordings. Chosen on half of th
 others did no better on the other half. On 33 scripted "go" commands that no choice was made on,
 libvosk misses 3, the sounds 2, and neither takes one for another. On 96 scripted "kit",
 recorded once all was chosen, libvosk fails 4 and the sounds 7: 3 of these were "gchat",
-said in ways voicy didn't know. It does now, and fails 4, but these takes prove nothing more.
+said in ways voicy didn't know. Once told, it fails 4, but these takes prove nothing more.
 
 So in the quiet, the sounds hear commands about as well as libvosk, not better: of the 189,
 8 fail with libvosk only, and 11 with the sounds only. They fire less by mistake, sooner, for less.
@@ -117,8 +117,24 @@ What we learnt:
   missed. More than 3 s saves no other.
 - **Look where voicy doesn't record.** It keeps no speech too long, nor, before, too close
   to other: only a corpus of continuous speech could show that both are safe.
-- **Know how names are said.** "gchat" is "ʒetʃat", but also "ʒeʃat" or "ʒetʃɛt": each way
-  left out is a command missed, and none of these added a false trigger.
+- **Know how names are said: from the user's voice, not from a list.** "gchat" is "ʒetʃat",
+  but also "ʒeʃat" or "ʒetʃɛt": each way left out is a command missed. voicy had a list, of 30
+  names: any other was heard worse, and nobody could tell why. Without it, of the "kit"
+  commands at `min_confidence` 0.6, 14 of 381 are missed in the quiet, as before, and 29 of
+  294 with fans 14 dB below, not 24. Of the "go", 38 of 173, not 30: Vosk reads "github" as
+  "ʒityb", and "dev" as "dəv".
+- **Choose a spelling by its confidence, not by the takes it hears.** `voicy command add`
+  listens to 3 takes. "kit dev", in letters, hears all 3 at 0.74 or more, then misses 2 of 4: "kit
+  /dɛv/" is at 0.96. So it keeps the spelling whose worst take is the surest, with the letters. Of
+  14 new names, taught 5 times from 3 of their 7 takes and judged on the others, the letters miss
+  28 of 280 in the quiet and 67 with the fans, the spelling that hears the most takes 6 and 44,
+  this one 2 and 31. All the spellings together miss 1 and 17, but they are 3 or 4 a command, and
+  some are scraps: "kit /k/" obeys "ne me quitte pas". 5 takes, or checking them in a made-up
+  noise, do no better.
+- **Leave the letters alone when they are sure.** Sounds bring a command closer to another: with
+  "kit /klɔd/" beside "kit claude", which gains nothing, "kit code" misses 13 of 42, not 5. So
+  `voicy command add` adds none when the letters hear each take well enough to obey at once, at
+  0.9, or when no sounds hear them better.
 - **Listen for the words nobody asked for.** "kit close" opened Claude: one sound apart.
   voicy now also listens for the French words one sound away from the last of a one or
   two-word command, and doesn't obey when one fits better, by 2 nats. Of 16 "kit close" said

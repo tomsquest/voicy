@@ -16,6 +16,7 @@ use crate::sound::microphone::Source;
 use crate::speech::{Decision, Model};
 use crate::sys::time::{Steps, timed};
 use crate::voice::{Obeyed, Voice, Voices};
+pub use eager::SURE_AT_ONCE;
 use judge::Judge;
 use segments::{Length, Moment, Segment, Segmenter};
 

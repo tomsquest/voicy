@@ -170,7 +170,7 @@ impl Limits {
     /// The sooner, the surer it must be: the user may go on.
     fn enough(&self, decision: &Decision, moment: Moment) -> bool {
         let (worst, least) = match moment {
-            Moment::Speech | Moment::Quiet => (Doubt::None, eager::MIN_CONFIDENCE),
+            Moment::Speech | Moment::Quiet => (Doubt::None, eager::SURE_AT_ONCE),
             Moment::Pause | Moment::LongPause => (Doubt::WordUnfinished, 0.0),
             Moment::End => (Doubt::PhraseUnfinished, 0.0),
         };

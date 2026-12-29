@@ -1,41 +1,7 @@
-//! French spelling rules, for the words the model doesn't know, and how the usual apps'
-//! names are really said. And back, for the user to read what was heard.
+//! French spelling rules, for the words the model doesn't know. And back, for the user to
+//! read what was heard.
 
 use super::lexicon::{SYMBOLS, Sound, symbol};
-
-/// Names said in an English way, or with fewer sounds than the model expects.
-const KNOWN: &[(&str, &str)] = &[
-    ("chat", "tʃat"),
-    ("chrome", "kʁom"),
-    ("dev", "dɛv"),
-    ("discord", "diskɔʁd"),
-    ("docker", "dɔkœʁ"),
-    ("excel", "ɛksɛl"),
-    ("firefox", "fiʁfɔks fɛʁfɔks fajœʁfɔks fajofɔks"),
-    ("g", "ʒi"),
-    ("gchat", "ʒetʃat ʒitʃat dʒitʃat ʒetʃɛt ʒeʃat ʒeʃɛt"),
-    ("github", "gitœb"),
-    ("gitlab", "gitlab"),
-    ("gmail", "dʒimɛl ʒemɛl"),
-    ("google", "gugœl gugl"),
-    ("intel", "intɛl"),
-    ("intellij", "intɛliʒi intɛlidʒ intɛlidʒe"),
-    ("jira", "dʒiʁa ʒiʁa"),
-    ("linkedin", "linkœdin linkdin"),
-    ("notion", "noʃœn nosjɔ̃"),
-    ("outlook", "awtluk"),
-    ("settings", "sɛtiŋs sɛtiŋ"),
-    ("slack", "slak"),
-    ("spotify", "spotifaj spɔtifaj spotifi"),
-    ("steam", "stim"),
-    ("tchat", "tʃat tʃɛt"),
-    ("teams", "tims"),
-    ("terminal", "tɛʁminal taminal"),
-    ("twitter", "twitœʁ"),
-    ("whatsapp", "watsap"),
-    ("youtube", "jutub jutyb"),
-    ("zoom", "zum"),
-];
 
 const NAMED: &str = "a:a b:be c:se d:de e:ø f:ɛf g:ʒe h:aʃ i:i j:ʒi k:ka l:ɛl m:ɛm n:ɛn o:o p:pe \
     q:ky r:ɛʁ s:ɛs t:te u:y v:ve w:dublve x:iks y:igʁɛk z:zɛd \
@@ -271,13 +237,7 @@ pub fn ways(word: &str, ways: Option<&Vec<Vec<Sound>>>) -> Vec<Vec<Sound>> {
     if let Some(ipa) = spelled_out(word) {
         return sounds(ipa).into_iter().collect();
     }
-    let known = KNOWN.iter().find(|(known, _)| *known == word);
-    let known = known.map_or("", |(_, ipa)| ipa).split_whitespace();
-    let mut all: Vec<_> = ways.cloned().unwrap_or_default();
-    all.extend(known.filter_map(sounds));
-    if all.is_empty() {
-        all = read(word);
-    }
+    let mut all = ways.cloned().unwrap_or_else(|| read(word));
     // French often drops its "e": "f'nêtre".
     let shorter: Vec<_> = all.iter().filter_map(|way| without_schwa(way)).collect();
     all.extend(shorter);
@@ -288,11 +248,6 @@ pub fn ways(word: &str, ways: Option<&Vec<Vec<Sound>>>) -> Vec<Vec<Sound>> {
         }
     }
     unique
-}
-
-pub fn is_sure(word: &str) -> bool {
-    spelled_out(word).is_some_and(|ipa| sounds(ipa).is_some())
-        || KNOWN.iter().any(|(known, _)| *known == word)
 }
 
 fn spelled_out(word: &str) -> Option<&str> {
@@ -578,7 +533,7 @@ mod tests {
     #[test]
     fn a_word_may_be_written_as_it_sounds() {
         assert_eq!(said("/ʒitʃat/"), ["ʒitʃat"]);
-        assert!(is_sure("/ʒitʃat/") && !is_sure("/ab€/"));
+        assert_eq!(said("/ab€/"), [""; 0]);
         assert_eq!(said("/ɔ̃sɛ̃/"), ["ɔ̃sɛ̃"]);
         assert_eq!(said("/ʒi%/"), [""; 0]);
         assert_eq!(said("日本"), [""; 0]);
