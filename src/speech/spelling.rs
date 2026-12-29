@@ -1,7 +1,9 @@
 //! French spelling rules, for the words the model doesn't know. And back, for the user to
 //! read what was heard.
 
-use super::lexicon::{SYMBOLS, Sound, symbol};
+use super::language::{Traits, traits};
+use super::lexicon::Sound;
+use crate::config::Language;
 
 const NAMED: &str = "a:a b:be c:se d:de e:ø f:ɛf g:ʒe h:aʃ i:i j:ʒi k:ka l:ɛl m:ɛm n:ɛn o:o p:pe \
     q:ky r:ɛʁ s:ɛs t:te u:y v:ve w:dublve x:iks y:igʁɛk z:zɛd \
@@ -197,47 +199,19 @@ fn vowel(letter: char) -> bool {
     "aàâeéèêëiîïoôöœuùûüy".contains(letter)
 }
 
-fn sounds(ipa: &str) -> Option<Vec<Sound>> {
-    let mut sounds = vec![];
-    let mut rest = ipa;
-    while !rest.is_empty() {
-        // Sounds the model has under another symbol.
-        let same = [
-            ("ɲ", "ɔ̃"),
-            ("r", "ʁ"),
-            ("ɡ", "g"),
-            ("ʀ", "ʁ"),
-            ("ɑ", "a"),
-            ("h", ""),
-            ("ː", ""),
-        ];
-        // The nasal vowels first: an "ɔ̃" starts with an "ɔ".
-        let found = (0_u8..)
-            .zip(SYMBOLS)
-            .filter(|(_, symbol)| rest.starts_with(symbol))
-            .max_by_key(|(_, symbol)| symbol.len());
-        if let Some((sound, symbol)) = found {
-            sounds.push(sound);
-            rest = &rest[symbol.len()..];
-        } else {
-            let (symbol, same) = same.iter().find(|(symbol, _)| rest.starts_with(symbol))?;
-            sounds.extend(
-                (0_u8..)
-                    .zip(SYMBOLS)
-                    .find(|(_, s)| s == same)
-                    .map(|(s, _)| s),
-            );
-            rest = &rest[symbol.len()..];
-        }
+/// None if it can't be read.
+pub fn ways(word: &str, known: Option<&Vec<Vec<Sound>>>, language: &Traits) -> Vec<Vec<Sound>> {
+    if let Some(ipa) = spelled_out(word) {
+        return language.read_ipa(ipa).into_iter().collect();
     }
-    (!sounds.is_empty()).then_some(sounds)
+    match language.language {
+        Language::French => french_ways(word, known),
+        Language::English => known.cloned().unwrap_or_default(),
+    }
 }
 
-pub fn ways(word: &str, ways: Option<&Vec<Vec<Sound>>>) -> Vec<Vec<Sound>> {
-    if let Some(ipa) = spelled_out(word) {
-        return sounds(ipa).into_iter().collect();
-    }
-    let mut all = ways.cloned().unwrap_or_else(|| read(word));
+fn french_ways(word: &str, known: Option<&Vec<Vec<Sound>>>) -> Vec<Vec<Sound>> {
+    let mut all = known.cloned().unwrap_or_else(|| read(word));
     // French often drops its "e": "f'nêtre".
     let shorter: Vec<_> = all.iter().filter_map(|way| without_schwa(way)).collect();
     all.extend(shorter);
@@ -261,6 +235,14 @@ fn without_schwa(way: &[Sound]) -> Option<Vec<Sound>> {
     let speakable =
         (shorter.iter().map(|&sound| symbol(sound))).any(|sound| is_oral(sound) || is_nasal(sound));
     (speakable && shorter.len() < way.len()).then_some(shorter)
+}
+
+fn symbol(sound: Sound) -> &'static str {
+    traits(Language::French).symbol(sound)
+}
+
+fn sounds(ipa: &str) -> Option<Vec<Sound>> {
+    traits(Language::French).read_ipa(ipa)
 }
 
 /// Digits are said apart from letters: "office365".
@@ -403,12 +385,15 @@ pub fn between<'a>(before: &[Sound], heard: &'a [Sound], after: &[Sound]) -> &'a
     &rest[..rest.len() - end_of(&reversed(after), &reversed(rest))]
 }
 
-pub fn ipa(way: &[Sound]) -> String {
-    way.iter().map(|&sound| symbol(sound)).collect()
+pub fn written(way: &[Sound], language: &Traits) -> String {
+    match language.language {
+        Language::French => letters(way),
+        Language::English => language.ipa(way),
+    }
 }
 
 /// Read again, they nearly always give the same sounds, or ones hard to tell from them.
-pub fn letters(way: &[Sound]) -> String {
+fn letters(way: &[Sound]) -> String {
     let mut text = String::new();
     let mut rest = way;
     let mut before = "";
@@ -498,11 +483,16 @@ fn is_open(sound: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::lexicon::is_slight;
     use super::*;
 
+    fn said_in(language: Language, word: &str) -> Vec<String> {
+        let language = traits(language);
+        let ways = ways(word, None, language);
+        ways.iter().map(|way| language.ipa(way)).collect()
+    }
+
     fn said(word: &str) -> Vec<String> {
-        ways(word, None).iter().map(|way| ipa(way)).collect()
+        said_in(Language::French, word)
     }
 
     #[test]
@@ -540,9 +530,22 @@ mod tests {
     }
 
     #[test]
+    fn an_english_word_is_never_read() {
+        let said = |word| said_in(Language::English, word);
+        assert_eq!(said("konsole"), [""; 0]);
+        assert_eq!(said("/kɑnsoʊl/"), ["kɑnsoʊl"]);
+        assert_eq!(said("/ˈt͡ʃætˌbɒt/"), ["tʃætbɑt"]);
+        assert_eq!(said("/fəʊn/"), ["foʊn"]);
+        assert_eq!(said("/fɔ̃/"), [""; 0]);
+    }
+
+    #[test]
     fn new_words_are_found_between_others_not_heard_well() {
         let way = |ipa| sounds(ipa).unwrap();
-        let new = |before, heard, after: &[Sound]| ipa(between(&way(before), &way(heard), after));
+        let new = |before, heard, after: &[Sound]| {
+            let (before, heard) = (way(before), way(heard));
+            traits(Language::French).ipa(between(&before, &heard, after))
+        };
         assert_eq!(new("kit", "kitʒitʃat", &[]), "ʒitʃat");
         assert_eq!(new("go", "loʒitʃat", &[]), "ʒitʃat");
         assert_eq!(new("kit", "kitbugimɛ̃tnɑ̃", &way("mɛ̃tənɑ̃")), "bugi");
@@ -587,11 +590,15 @@ mod tests {
             let heard = sounds(ipa_heard).unwrap();
             let written = letters(&heard);
             assert_eq!(written, expected, "{ipa_heard}");
-            let alike = |(&a, &b): (&Sound, &Sound)| a == b || is_slight((Some(a), Some(b)));
+            let alike = |(&a, &b): (&Sound, &Sound)| {
+                a == b || traits(Language::French).is_slight((Some(a), Some(b)))
+            };
             let same =
                 |way: &Vec<Sound>| way.len() == heard.len() && way.iter().zip(&heard).all(alike);
             assert!(
-                ways(&written, None).iter().any(same),
+                ways(&written, None, traits(Language::French))
+                    .iter()
+                    .any(same),
                 "{ipa_heard}: {:?}",
                 said(&written)
             );
@@ -613,7 +620,7 @@ mod tests {
     #[test]
     fn a_schwa_may_be_dropped_but_not_the_only_vowel() {
         let way = |ipa| sounds(ipa).unwrap();
-        let ways = |ipa| ways("mot", Some(&vec![way(ipa)]));
+        let ways = |ipa| french_ways("mot", Some(&vec![way(ipa)]));
         assert_eq!(ways("fənɛtʁ"), [way("fənɛtʁ"), way("fnɛtʁ")]);
         assert_eq!(ways("lə"), [way("lə")]);
     }

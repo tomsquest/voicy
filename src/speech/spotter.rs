@@ -1,11 +1,11 @@
 //! Finds phrases among sounds. Each phrase, a chain of phones, competes with
-//! any other sounds, chained as French words chain them: what the phrase's best
+//! any other sounds, chained as the language's words chain them: what the phrase's best
 //! path lacks to be the best of all is its mismatch, 0 when it is exactly what
 //! was said. The first word must be there, not only most of the phrase.
 
 use std::ops::Range;
 
-use super::lexicon::{self, Lexicon, PHONES, Phone, SILENCE, Scores, Sound};
+use super::lexicon::{self, Lexicon, Phone, SILENCE, Scores, Sound};
 
 /// The mismatch allowed for each sound of a phrase, in nats. At 1.5, voicy misses more
 /// commands; at 2.5, it obeys more often by mistake.
@@ -135,7 +135,7 @@ impl Spotter {
     }
 
     pub fn start(&self) -> Progress {
-        let mut ends = vec![(NEVER, NOTHING); PHONES + 1];
+        let mut ends = vec![(NEVER, NOTHING); self.any.of.len()];
         ends[0].0 = 0.0;
         Progress {
             paths: vec![NO_PATH; self.nodes.len()],
@@ -349,10 +349,10 @@ impl AnySounds {
     fn new(lexicon: &Lexicon) -> Self {
         let mut pairs: Vec<_> = lexicon.pairs().collect();
         pairs.sort_unstable_by_key(|&(last, phone, _)| (phone, last));
-        let of = (0..=PHONES)
+        let of = (lexicon.phones())
             .map(|phone| {
-                let from = pairs.partition_point(|pair| usize::from(pair.1) < phone);
-                let to = pairs.partition_point(|pair| usize::from(pair.1) <= phone);
+                let from = pairs.partition_point(|pair| pair.1 < phone);
+                let to = pairs.partition_point(|pair| pair.1 <= phone);
                 from..to
             })
             .collect();

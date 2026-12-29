@@ -71,7 +71,7 @@ pub fn listen(
 
 fn ears(config: &Config, alerts: &Alerts) -> Result<Ears, String> {
     let started = Instant::now();
-    let (mut ears, problems) = Ears::new(&Model::load()?, config)?;
+    let (mut ears, problems) = Ears::new(&Model::load(config.language)?, config)?;
     problems.iter().for_each(warn);
     match Voices::load() {
         Ok(voices) => ears.obey_only(voices),

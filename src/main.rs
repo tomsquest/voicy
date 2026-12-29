@@ -50,7 +50,7 @@ mod tests {
         ("config", &["sys"]),
         ("log", &["config", "sys"]),
         ("sound", &["sys"]),
-        ("speech", &["download", "math", "sys"]),
+        ("speech", &["config", "download", "math", "sys"]),
         ("voice", &["download", "math", "sound", "sys"]),
         (
             "hearing",

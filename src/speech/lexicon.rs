@@ -1,29 +1,21 @@
-//! What Vosk's graph knows of French. It is an FST from the parts of phones to words:
+//! What Vosk's graph knows of a language. It is an FST from the parts of phones to words:
 //! its lexicon is each path from its start to the end of a word.
 
 use std::collections::HashMap;
 use std::path::Path;
 
 use super::kaldi::{Read, Reader};
+use super::language::Traits;
 use crate::sys::files;
 
-/// Whatever its place in a word: its index in [`SYMBOLS`].
+/// Whatever its place in a word: its rank in the model.
 pub type Sound = u8;
-/// In the model's order. Some stand for two it doesn't tell apart.
-pub const SYMBOLS: [&str; 36] = [
-    "u", "i", "œ̃", "t", "ɔ̃", "x", "z", "f", "p", "ɛ̃", "ø", "ɔ", "j", "a", "k", "l", "d", "b", "w",
-    "g", "œ", "ʒ", "ʃ", "ə", "v", "ŋ", "s", "n", "ʁ", "ɑ̃", "ɛ", "y", "ɥ", "e", "m", "o",
-];
 
-/// A sound at its place in a word, or silence or noise: 1 to [`PHONES`], and 0
-/// for none.
+/// A sound at its place in a word, or silence or noise, from 1. 0 for none.
 pub type Phone = u8;
-pub const PHONES: usize = 154;
 pub const SILENCE: Phone = 1;
 const NOISE: Phone = 10;
 const LAST_NO_SOUND: Phone = 10;
-
-const ALIKE: [&[&str]; 4] = [&["o", "ɔ"], &["e", "ɛ"], &["ø", "œ", "ə"], &["ɛ̃", "œ̃"]];
 
 /// In nats: a word in a million. Rarer ones are never said.
 const RARE_WORD_COST: f32 = 14.0;
@@ -37,22 +29,21 @@ const WORD_PROBABILITY: f32 = 0.78;
 pub type Scores = (u16, u16);
 pub type Parts = Vec<(Phone, Scores)>;
 
-fn phones() -> impl Iterator<Item = Phone> {
-    (0..=PHONES).filter_map(|phone| Phone::try_from(phone).ok())
-}
-
-pub fn symbol(sound: Sound) -> &'static str {
-    SYMBOLS[usize::from(sound)]
+/// By phone, then by the one after it.
+struct Pairs<T> {
+    values: Vec<T>,
+    last_phone: Phone,
 }
 
 pub struct Lexicon {
+    language: &'static Traits,
     pub words: HashMap<String, Vec<Vec<Sound>>>,
     /// On end, without the rare ones, and where each word ends.
-    french: (Vec<Sound>, Vec<usize>),
-    /// By [`pair`] of phones, for those the graph has.
-    scores: Vec<Option<Scores>>,
-    /// How unlikely each phone is after another, by [`pair`].
-    costs: Vec<f32>,
+    usual: (Vec<Sound>, Vec<usize>),
+    /// None if the graph lacks the pair.
+    scores: Pairs<Option<Scores>>,
+    /// In nats.
+    costs: Pairs<f32>,
 }
 
 pub fn placed(sounds: &[Sound]) -> impl Iterator<Item = Phone> {
@@ -80,8 +71,33 @@ pub fn ends_word(phone: Phone) -> bool {
     phone <= LAST_NO_SOUND || matches!((phone - LAST_NO_SOUND - 1) % 4, 1 | 3)
 }
 
-fn pair(last: Phone, phone: Phone) -> usize {
-    usize::from(last) * (PHONES + 1) + usize::from(phone)
+impl<T: Clone> Pairs<T> {
+    fn new(value: T, last_phone: Phone) -> Self {
+        let phones = usize::from(last_phone) + 1;
+        Self {
+            values: vec![value; phones * phones],
+            last_phone,
+        }
+    }
+
+    fn phones(&self) -> impl Iterator<Item = Phone> + use<T> {
+        0..=self.last_phone
+    }
+}
+
+impl<T> std::ops::Index<(Phone, Phone)> for Pairs<T> {
+    type Output = T;
+
+    fn index(&self, (last, phone): (Phone, Phone)) -> &T {
+        &self.values[usize::from(last) * (usize::from(self.last_phone) + 1) + usize::from(phone)]
+    }
+}
+
+impl<T> std::ops::IndexMut<(Phone, Phone)> for Pairs<T> {
+    fn index_mut(&mut self, (last, phone): (Phone, Phone)) -> &mut T {
+        &mut self.values
+            [usize::from(last) * (usize::from(self.last_phone) + 1) + usize::from(phone)]
+    }
 }
 
 /// The sound of each that tells two words apart, when it is only one, or one more.
@@ -98,17 +114,8 @@ fn one_apart(a: &[Sound], b: &[Sound]) -> Option<(Option<Sound>, Option<Sound>)>
     }
 }
 
-/// Easily not heard, or not made.
-pub fn is_slight((a, b): (Option<Sound>, Option<Sound>)) -> bool {
-    match (a.map(symbol), b.map(symbol)) {
-        (Some(a), Some(b)) => ALIKE
-            .iter()
-            .any(|alike| alike.contains(&a) && alike.contains(&b)),
-        (a, b) => a.or(b) == Some("ə"),
-    }
-}
-
 struct Graph {
+    last_phone: Phone,
     arcs: Vec<Step>,
     states: Vec<std::ops::Range<usize>>,
     start: usize,
@@ -120,20 +127,27 @@ struct Step {
     to: usize,
 }
 
-pub fn parts(model: &[u8]) -> Read<Parts> {
+pub fn parts(model: &[u8], language: &Traits) -> Read<Parts> {
     let model = &mut Reader::new(model);
     model.seek("<Tuples>")?;
     let short = |x: usize| u16::try_from(x).map_err(|e| format!("the model's graph: {e}"));
-    (0..model.sized()?)
+    let parts = (0..model.sized()?)
         .map(|_| {
             let (phone, _state) = (model.sized()?, model.sized()?);
             let scores = (short(model.sized()?)?, short(model.sized()?)?);
-            let phone = Phone::try_from(phone)
-                .ok()
-                .filter(|&p| usize::from(p) <= PHONES);
-            Ok((phone.ok_or("the model has other phones")?, scores))
+            let phone = Phone::try_from(phone).map_err(|e| format!("the model's phones: {e}"));
+            Ok((phone?, scores))
         })
-        .collect()
+        .collect::<Read<Parts>>()?;
+    let sounds = last_phone(&parts).saturating_sub(LAST_NO_SOUND) / 4;
+    if usize::from(sounds) != language.sound_count() {
+        return Err("the model has other sounds than its language".into());
+    }
+    Ok(parts)
+}
+
+fn last_phone(parts: &Parts) -> Phone {
+    parts.iter().map(|&(phone, _)| phone).max().unwrap_or(0)
 }
 
 impl Graph {
@@ -167,6 +181,7 @@ impl Graph {
             });
         }
         Ok(Self {
+            last_phone: last_phone(parts),
             arcs,
             states,
             start: header.start,
@@ -217,14 +232,14 @@ impl Graph {
         }
     }
 
-    fn scores(&self) -> Vec<Option<Scores>> {
-        let mut scores = vec![None; (PHONES + 1) * (PHONES + 1)];
-        let mut seen = vec![[0_u64; PHONES / 64 + 1]; self.states.len()];
+    fn scores(&self) -> Pairs<Option<Scores>> {
+        let mut scores = Pairs::new(None, self.last_phone);
+        let mut seen = vec![[0_u64; Phone::MAX as usize / 64 + 1]; self.states.len()];
         let mut paths = vec![(self.start, 0)];
         while let Some((state, last)) = paths.pop() {
             for arc in self.from(state) {
                 let phone = arc.phone.map_or(last, |(phone, found)| {
-                    scores[pair(last, phone)] = Some(found);
+                    scores[(last, phone)] = Some(found);
                     phone
                 });
                 let (word, bit) = (usize::from(phone / 64), 1 << (phone % 64));
@@ -241,7 +256,12 @@ impl Graph {
 }
 
 impl Lexicon {
-    pub fn read(dir: &Path, parts: &Parts, words: &[&str]) -> Read<Self> {
+    pub fn read(
+        dir: &Path,
+        language: &'static Traits,
+        parts: &Parts,
+        words: &[&str],
+    ) -> Read<Self> {
         // One file after the other: they are large.
         let (asked, unlikeliness) = {
             let grammar = files::read_bytes(&dir.join("graph/Gr.fst"))?;
@@ -257,21 +277,21 @@ impl Lexicon {
         };
         let graph = Graph::read(parts, &files::read_bytes(&dir.join("graph/HCLr.fst"))?)?;
         let mut found = HashMap::<String, Vec<Vec<Sound>>>::new();
-        let (mut french, mut ends) = (vec![], vec![]);
+        let (mut usual, mut ends) = (vec![], vec![]);
         // Added to each count, for no pair to be impossible.
-        let mut pairs = vec![0.5_f32; (PHONES + 1) * (PHONES + 1)];
+        let mut pairs = Pairs::new(0.5_f32, graph.last_phone);
         graph.words(|number, phones| {
-            pairs[pair(0, phones[0])] += 1.0;
+            pairs[(0, phones[0])] += 1.0;
             for near in phones.windows(2) {
-                pairs[pair(near[0], near[1])] += 1.0;
+                pairs[(near[0], near[1])] += 1.0;
             }
             let sounds = phones.iter().filter_map(|&phone| sound(phone));
             if unlikeliness
                 .get(number)
                 .is_some_and(|&cost| cost < RARE_WORD_COST)
             {
-                french.extend(sounds.clone());
-                ends.push(french.len());
+                usual.extend(sounds.clone());
+                ends.push(usual.len());
             }
             if let Some(&word) = asked.get(&number) {
                 let sounds: Vec<Sound> = sounds.collect();
@@ -282,8 +302,9 @@ impl Lexicon {
             }
         });
         Ok(Self {
+            language,
             words: found,
-            french: (french, ends),
+            usual: (usual, ends),
             scores: graph.scores(),
             costs: costs(&pairs),
         })
@@ -296,7 +317,7 @@ impl Lexicon {
         if ways.iter().any(|way| way.len() < 3) {
             return vec![];
         }
-        let (sounds, ends) = &self.french;
+        let (sounds, ends) = &self.usual;
         let starts = std::iter::once(&0).chain(ends);
         let mut found: Vec<Vec<Sound>> = (starts.zip(ends))
             .map(|(&start, &end)| &sounds[start..end])
@@ -304,7 +325,7 @@ impl Lexicon {
                 let mut near = (ways.iter())
                     .filter_map(|way| one_apart(way, word))
                     .peekable();
-                near.peek().is_some() && !near.any(is_slight)
+                near.peek().is_some() && !near.any(|sound| self.language.is_slight(sound))
             })
             .map(<[Sound]>::to_vec)
             .filter(|word| !ways.contains(word))
@@ -314,8 +335,12 @@ impl Lexicon {
         found
     }
 
+    pub fn phones(&self) -> impl Iterator<Item = Phone> + use<> {
+        self.scores.phones()
+    }
+
     pub fn cost(&self, last: Phone, phone: Phone) -> f32 {
-        self.costs[pair(last, phone)]
+        self.costs[(last, phone)]
     }
 
     /// At another place in a word, if the graph doesn't have them there.
@@ -326,39 +351,41 @@ impl Lexicon {
         };
         (anywhere(phone))
             .flat_map(|phone| anywhere(last).map(move |last| (last, phone)))
-            .chain(phones().map(|last| (last, phone)))
-            .find_map(|(last, phone)| self.scores[pair(last, phone)])
+            .chain(self.phones().map(|last| (last, phone)))
+            .find_map(|pair| self.scores[pair])
     }
 
     pub fn pairs(&self) -> impl Iterator<Item = (Phone, Phone, Scores)> {
         // Some silences and noises are the same.
         let one_of_each = |phone: &Phone| !(SILENCE + 1..NOISE).contains(phone);
-        phones()
-            .filter(one_of_each)
-            .flat_map(move |last| phones().filter(one_of_each).map(move |phone| (last, phone)))
-            .filter_map(|(last, phone)| Some((last, phone, self.scores[pair(last, phone)]?)))
+        (self.phones().filter(one_of_each))
+            .flat_map(move |last| {
+                (self.phones().filter(one_of_each)).map(move |phone| (last, phone))
+            })
+            .filter_map(|(last, phone)| Some((last, phone, self.scores[(last, phone)]?)))
     }
 }
 
-fn costs(pairs: &[f32]) -> Vec<f32> {
-    let mut costs = vec![f32::INFINITY; pairs.len()];
+fn costs(pairs: &Pairs<f32>) -> Pairs<f32> {
+    let phones = || pairs.phones();
+    let mut costs = Pairs::new(f32::INFINITY, pairs.last_phone);
     let starts: f32 = (phones().filter(|&p| p > LAST_NO_SOUND && starts_word(p)))
-        .map(|p| pairs[pair(0, p)])
+        .map(|p| pairs[(0, p)])
         .sum();
     for last in phones() {
         let nexts = || phones().filter(|&p| p > LAST_NO_SOUND && !starts_word(p));
-        let sum: f32 = nexts().map(|p| pairs[pair(last, p)]).sum();
+        let sum: f32 = nexts().map(|p| pairs[(last, p)]).sum();
         for phone in phones() {
             let likely = if !ends_word(last) {
-                pairs[pair(last, phone)] / sum
+                pairs[(last, phone)] / sum
             } else if phone == SILENCE {
                 SILENCE_PROBABILITY
             } else if phone <= LAST_NO_SOUND {
                 NOISE_PROBABILITY
             } else {
-                WORD_PROBABILITY * pairs[pair(0, phone)] / starts
+                WORD_PROBABILITY * pairs[(0, phone)] / starts
             };
-            costs[pair(last, phone)] = -likely.ln();
+            costs[(last, phone)] = -likely.ln();
         }
     }
     costs

@@ -97,7 +97,7 @@ impl Download {
         format!("{}.{}", self.name, self.extension)
     }
 
-    fn sources(&self) -> [Command; 3] {
+    fn sources(&self) -> [Command; 2] {
         let zip = self.zip();
         let curl = |site: &str| {
             let mut curl = Command::new("curl");
@@ -105,21 +105,11 @@ impl Download {
             curl.arg(format!("{site}/{zip}"));
             curl
         };
-        // While the repository is private, only an authenticated gh reads its
-        // releases. Not by `gh release`: it needs GraphQL, which Claude Code's
-        // cloud sessions refuse. To delete once the repository is public.
-        let mut gh = Command::new("sh");
-        gh.arg("-c").arg(format!(
-            "releases=repos/tomsquest/voicy/releases
-            id=$(gh api $releases/tags/{BACKUP_RELEASE} --jq '.assets[] | select(.name == \"{zip}\").id') &&
-            gh api $releases/assets/$id -H 'Accept: application/octet-stream'"
-        ));
         [
             curl(self.site),
             curl(&format!(
                 "https://github.com/tomsquest/voicy/releases/download/{BACKUP_RELEASE}"
             )),
-            gh,
         ]
     }
 }

@@ -249,8 +249,9 @@ mod tests {
 
     #[test]
     fn another_microphone_has_another_noise() {
-        let model = Model::load().unwrap();
-        let (mut judge, _) = Judge::new(&model, &recordings_config()).unwrap();
+        let config = recordings_config();
+        let model = Model::load(config.language).unwrap();
+        let (mut judge, _) = Judge::new(&model, &config).unwrap();
         let sound: Frame = std::array::from_fn(|i| if i % 2 == 0 { 3000 } else { -3000 });
         for _ in 0..100 {
             judge.hear_background(&sound);

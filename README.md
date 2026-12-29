@@ -20,7 +20,7 @@
 > [!WARNING]
 > For now:
 > - KDE Plasma 6 only.
-> - French speech only.
+> - French or English speech.
 >
 > See [Limits](#limits).
 
@@ -125,7 +125,7 @@ Not a Bluetooth headset's: music would sound like a phone call.
 
 Your editor completes and explains every option, thanks to the `schema.json` next to it.
 
-Voicy reads a new word as French or English would. If it hears yours badly, `voicy command add`
+In French, Voicy guesses how a new word sounds. In English, it tells you. `voicy command add`
 listens to you say it, and writes it as it sounds: `"kit /ʒitʃat/"`.
 
 ## Pick your prefix
@@ -193,7 +193,7 @@ voicy learn           learn your voice, tune min_confidence
 ## Limits
 
 - **KDE Plasma 6**, on Linux x86_64 (glibc 2.35 or later).
-- **French**: it knows the sounds of French. A word in another language is heard with a French accent.
+- **French or English**, one at a time: set `language`.
 - **Your microphone**: a laptop's, in a noisy room, hears badly. No magic here.
 - **Speech without a pause** behind you, people or a video: Voicy misses 4 commands of 5.
 
@@ -206,7 +206,7 @@ voicy learn           learn your voice, tune min_confidence
 ```
 
 Voicy turns speech into sounds, not words, and looks for your phrases among them: so any word works.  
-The sounds come from the network of [Vosk's small French model](https://alphacephei.com/vosk/models), the best of ten candidates in [the bench](docs/models-bench.md).  
+The sounds come from the network of [Vosk's small French or English model](https://alphacephei.com/vosk/models), the best of ten candidates in [the bench](docs/models-bench.md).  
 Your voice is told from others by [ReDimNet2](https://github.com/PalabraAI/redimnet2) B0, by Palabra.ai.  
 Voicy runs both itself, in Rust.  
 

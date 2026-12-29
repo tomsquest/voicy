@@ -201,7 +201,9 @@ mod tests {
     use segments::speeches;
 
     fn ears(config: &Config) -> Ears {
-        Ears::new(&Model::load().unwrap(), config).unwrap().0
+        Ears::new(&Model::load(config.language).unwrap(), config)
+            .unwrap()
+            .0
     }
 
     fn hear_all<'f>(ears: &mut Ears, frames: impl IntoIterator<Item = &'f Frame>) -> Vec<Heard> {

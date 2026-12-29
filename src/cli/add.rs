@@ -20,7 +20,7 @@ const TAKE_TIMEOUT: Duration = Duration::from_secs(6);
 
 pub fn run(path: &Path, phrase: Option<&str>) -> Result<(), String> {
     let config = Config::load(path)?;
-    let model = Model::load()?;
+    let model = Model::load(config.language)?;
     let phrase = match phrase {
         Some(phrase) => checked(phrase, &config)?,
         None => until_right("What will you say? e.g. kit firefox", |phrase| {
@@ -490,7 +490,7 @@ mod tests {
             .retain(|command| command.first_phrase() != "go terminal");
         let frames = recording("go-terminal");
         let take = take(&mut frames.into_iter().map(Ok)).unwrap().unwrap();
-        let model = Model::load().unwrap();
+        let model = Model::load(config.language).unwrap();
         let takes = [take];
         let letters = super::spelling("go terminal".into(), &model, &config, &takes).unwrap();
         let spellings = spellings(letters, &model, &config, &takes).unwrap();
