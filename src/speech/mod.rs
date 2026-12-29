@@ -106,6 +106,13 @@ impl Model {
         }))
     }
 
+    pub fn unread<'p>(&self, phrase: &'p str) -> Result<Vec<&'p str>, String> {
+        let words: Vec<&str> = phrase.split(' ').collect();
+        let lexicon = self.lexicon(&words)?;
+        let unread = |word: &&str| lexicon.ways(word).is_empty();
+        Ok(words.into_iter().filter(unread).collect())
+    }
+
     fn sounds_of(&self, words: &str) -> Result<Vec<Sound>, String> {
         let words: Vec<&str> = words.split_whitespace().collect();
         if words.is_empty() {
@@ -189,7 +196,7 @@ impl Recognizer {
             sounds.push(words);
             kept.push((phrase, command));
         }
-        if kept.is_empty() {
+        if kept.is_empty() && !phrases.is_empty() {
             return Err(format!("no phrase can be heard: {}", problems.join("; ")));
         }
         // One of the phrases is as likely as itself: the margin tells it from the others.

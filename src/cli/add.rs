@@ -139,15 +139,16 @@ fn ask_app(question: &str) -> Result<String, String> {
 }
 
 /// The first of several words is a prefix: spelled with the others, nothing would tell it
-/// from them.
-fn around_new_words(phrase: &str, config: &Config) -> (String, String) {
+/// from them. Unless it can't be read.
+fn around_new_words(phrase: &str, config: &Config, unread: &[&str]) -> (String, String) {
     let phrases = config.phrases();
     let heard: Vec<&str> = (phrases.iter())
         .flat_map(|(phrase, _)| phrase.split(' '))
         .collect();
     let words: Vec<&str> = phrase.split(' ').collect();
-    let is_new = |i: &usize| !heard.contains(&words[*i]);
-    let name = usize::from(words.len() > 1)..words.len();
+    let is_new = |i: &usize| !heard.contains(&words[*i]) || unread.contains(&words[*i]);
+    let has_prefix = words.len() > 1 && !unread.contains(&words[0]);
+    let name = usize::from(has_prefix)..words.len();
     let spelled = match (name.clone().find(is_new), name.clone().rfind(is_new)) {
         (Some(first), Some(last)) => first..last + 1,
         _ if is_new(&0) => 0..1,
@@ -180,7 +181,18 @@ fn spelling(
     config: &Config,
     takes: &[Vec<i16>],
 ) -> Result<Spelling, String> {
-    let (mistakes, confidence) = tried(std::slice::from_ref(&phrase), model, config, takes)?;
+    let (mistakes, confidence) = if model.unread(&phrase)?.is_empty() {
+        tried(std::slice::from_ref(&phrase), model, config, takes)?
+    } else {
+        let missed = takes.len();
+        (
+            Mistakes {
+                missed,
+                ..Mistakes::default()
+            },
+            0.0,
+        )
+    };
     Ok(Spelling {
         phrase,
         mistakes,
@@ -194,8 +206,9 @@ fn spellings(
     config: &Config,
     takes: &[Vec<i16>],
 ) -> Result<Vec<Spelling>, String> {
-    let (before, after) = around_new_words(&letters.phrase, config);
-    let (mut recognizer, _) = Recognizer::new(model, &config.phrases())?;
+    let unread = model.unread(&letters.phrase)?;
+    let (before, after) = around_new_words(&letters.phrase, config, &unread);
+    let (mut recognizer, _) = Recognizer::new(model, &[])?;
     let mut spellings = vec![letters];
     for sounds in recognizer.spelled((&before, &after), takes)? {
         let phrase = format!("{before} {sounds} {after}").trim().to_owned();
@@ -395,7 +408,7 @@ fn entry(phrase: &str, triggers: &[String], (key, value): &(&str, String)) -> St
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fixtures::{recording, recordings_config};
+    use crate::fixtures::{self, recording, recordings_config};
 
     fn missed(missed: usize) -> Mistakes {
         Mistakes {
@@ -417,7 +430,7 @@ mod tests {
         let mut config = recordings_config();
         config.commands.truncate(1);
         config.commands[0].trigger = vec!["go claude".into(), "go claude privé".into()];
-        let around = |phrase| around_new_words(phrase, &config);
+        let around = |phrase| around_new_words(phrase, &config, &["voicy"]);
         let words = |before: &str, after: &str| (before.into(), after.into());
         assert_eq!(around("go github"), words("go", ""));
         assert_eq!(around("go github privé"), words("go", "privé"));
@@ -426,6 +439,26 @@ mod tests {
         assert_eq!(around("dictate privé"), words("", "privé"));
         assert_eq!(around("go privé"), words("go", ""), "no new word");
         assert_eq!(around("github"), words("", ""));
+        assert_eq!(around("voicy github"), words("", ""), "an unread prefix");
+        assert_eq!(around("voicy claude"), words("", "claude"));
+    }
+
+    #[test]
+    fn an_unknown_prefix_is_learnt_too() {
+        let mut config = recordings_config();
+        config.language = config::Language::English;
+        config.commands.truncate(1);
+        config.commands[0].trigger = vec!["voicy firefoxx".into()];
+        let model = Model::load(config.language).unwrap();
+        let takes = ["american", "english", "scottish"]
+            .map(|accent| fixtures::samples(&format!("english/please-call-stella_{accent}")));
+        for phrase in ["voicy stellaa", "voicy stella", "please call stellaa"] {
+            let letters = super::spelling(phrase.into(), &model, &config, &takes).unwrap();
+            assert_eq!(heard(letters.mistakes), 0);
+            let spellings = spellings(letters, &model, &config, &takes).unwrap();
+            let best = &spellings[0];
+            assert_eq!(heard(best.mistakes), TAKES, "{}", best.phrase);
+        }
     }
 
     #[test]
