@@ -9,8 +9,8 @@ const CONFIG_USAGE: &str = "  config path           print its path
   config check          check it";
 
 const COMMAND_USAGE: &str = "  command list          list your phrases, and what they do
-  command add [phrase]  ask for a new command, find how its new words sound,
-                        and write it into the config";
+  command add [phrase]  ask for a new command, listen to you say it, and
+                        write it into the config";
 
 fn all() -> String {
     format!(
