@@ -180,6 +180,10 @@ Tried, and dropped:
   good on "go", worse on "kit" and on made-up words, for 150 MB more.
 - **BranchShine-CR** (102 MB) and **ZIPA** (71 MB), two recent French models: alone, they
   miss more. As a second opinion, they refuse too many commands in noise.
+- **[TinyASR](https://github.com/dkaraush/tinyasr)** (32 MB, French and German), kept to the phrases
+  and their homophones: for about as many mistakes, 19 "kit" failed of 207 in the quiet, not 5, and
+  113 with fans 9 dB below, not 63. Its own bias towards the phrases hears more, but then obeys
+  every "kit close".
 
 ## English
 
