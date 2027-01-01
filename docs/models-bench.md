@@ -184,6 +184,10 @@ Tried, and dropped:
   and their homophones: for about as many mistakes, 19 "kit" failed of 207 in the quiet, not 5, and
   113 with fans 9 dB below, not 63. Its own bias towards the phrases hears more, but then obeys
   every "kit close".
+- **[FUTO's kiloVAD](https://huggingface.co/futo-org/asr4all-l)** (2,537 parameters), instead of
+  earshot: 62 "kit" failed of 210 with fans 9 dB below, not 45, and 151 with speech without a pause,
+  not 169. A stricter earshot does the same: 65 and 143, at 0.7. So the threshold makes the
+  difference, not the model.
 
 ## English
 
